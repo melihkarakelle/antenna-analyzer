@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Antenna Analyzer</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "./vendor/three.module.js"}}</script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 21V11M12 11 5 3M12 11l7-8M8 6.4h8M3.5 21h17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    <span>Antenna Analyzer</span>
+    <small>3D radiation pattern · MoM solver</small>
+  </div>
+  <div class="top-status">
+    <span id="status" class="pill">Starting…</span>
+    <button id="themeBtn" class="ghost" title="Light / dark theme">Theme</button>
+  </div>
+</header>
+<div id="banner" class="banner" hidden></div>
+
+<main class="layout">
+  <aside class="side left">
+    <section>
+      <h2>Example antennas</h2>
+      <div id="presetList" class="presets"></div>
+    </section>
+    <section>
+      <h2>Parameters</h2>
+      <p id="presetDesc" class="hint"></p>
+      <form id="paramForm" class="form" autocomplete="off"></form>
+    </section>
+    <section>
+      <h2>Computation</h2>
+      <div class="form">
+        <label><span>Angular resolution</span>
+          <select id="resSel">
+            <option value="5">5°</option><option value="3">3°</option><option value="2" selected>2°</option>
+            <option value="1">1°</option><option value="0.5">0.5°</option>
+          </select></label>
+        <label><span>Far-field backend</span><select id="backendSel"></select></label>
+      </div>
+      <div class="row">
+        <button id="runBtn" class="primary">Analyze</button>
+        <button id="resetBtn" class="ghost">Reset to defaults</button>
+      </div>
+    </section>
+  </aside>
+
+  <section class="centre">
+    <div class="viewbar">
+      <div class="seg" id="compSeg">
+        <button data-comp="total" class="on">Total</button>
+        <button data-comp="theta">Vertical (θ)</button>
+        <button data-comp="phi">Horizontal (φ)</button>
+        <button data-comp="rhcp">RHCP</button>
+        <button data-comp="lhcp">LHCP</button>
+      </div>
+      <label class="inline">Scale
+        <select id="scaleSel">
+          <option value="20">20 dB</option><option value="30">30 dB</option>
+          <option value="40" selected>40 dB</option><option value="lin">Linear</option>
+        </select></label>
+      <label class="inline">Opacity <input id="opacityRng" type="range" min="0.15" max="1" step="0.05" value="0.8"></label>
+      <label class="inline">Model size <input id="modelRng" type="range" min="0.1" max="1" step="0.05" value="0.45"></label>
+      <span class="spacer"></span>
+      <div class="seg" id="viewSeg">
+        <button data-view="iso">Isometric</button><button data-view="top">Top (XY)</button>
+        <button data-view="side">Side (XZ)</button><button data-view="front">Front (YZ)</button>
+      </div>
+    </div>
+    <div id="viewport" class="viewport">
+      <canvas id="gl"></canvas>
+      <div id="hover" class="hover" hidden></div>
+      <div class="colorbar"><canvas id="cbar" width="60" height="240"></canvas></div>
+      <div class="toggles" id="toggles">
+        <label><input type="checkbox" data-opt="showPattern" checked> Pattern</label>
+        <label><input type="checkbox" data-opt="showMesh" checked> Grid</label>
+        <label><input type="checkbox" data-opt="showAntenna" checked> Antenna</label>
+        <label><input type="checkbox" data-opt="currentColor" checked> Current colour</label>
+        <label><input type="checkbox" data-opt="showAxes" checked> Axes</label>
+        <label><input type="checkbox" data-opt="showRings" checked> Rings</label>
+        <label><input type="checkbox" data-opt="autoRotate"> Rotate</label>
+        <button id="pngBtn" class="ghost small">Save PNG</button>
+      </div>
+      <div id="viewTitle" class="view-title"></div>
+    </div>
+
+    <div class="tabs">
+      <nav id="tabNav">
+        <button data-tab="cuts" class="on">Cuts</button>
+        <button data-tab="sweep">Frequency sweep</button>
+        <button data-tab="speed">Speed</button>
+        <button data-tab="data">Data</button>
+      </nav>
+      <div class="tab" id="tab-cuts">
+        <div class="cuts">
+          <div class="cut">
+            <div class="cut-head"><select id="cutSel0"></select><span id="cutInfo0" class="hint"></span></div>
+            <canvas id="polar0"></canvas>
+          </div>
+          <div class="cut">
+            <div class="cut-head"><select id="cutSel1"></select><span id="cutInfo1" class="hint"></span></div>
+            <canvas id="polar1"></canvas>
+          </div>
+          <div class="cut-side">
+            <label><input type="checkbox" id="allComps"> Show all components</label>
+            <div id="cutLegend" class="legend"></div>
+            <p class="hint">Rings are 10 dB apart. Dashed lines mark the −3 dB edges of the main lobe.</p>
+          </div>
+        </div>
+      </div>
+      <div class="tab" id="tab-sweep" hidden>
+        <div class="sweep-form">
+          <label>Start <input id="swStart" type="number" step="any"> MHz</label>
+          <label>Stop <input id="swStop" type="number" step="any"> MHz</label>
+          <label>Points <input id="swPts" type="number" min="2" max="201" step="1"></label>
+          <button id="sweepBtn" class="primary">Sweep</button>
+          <span id="sweepInfo" class="hint"></span>
+        </div>
+        <div class="charts">
+          <canvas id="chSwr"></canvas><canvas id="chZ"></canvas>
+          <canvas id="chGain"></canvas><canvas id="chSmith"></canvas>
+        </div>
+      </div>
+      <div class="tab" id="tab-speed" hidden>
+        <div class="sweep-form">
+          <button id="benchBtn" class="primary">Compare</button>
+          <span class="hint">Far-field summation time on CPU (numpy) vs GPU (MLX · Metal) at the selected resolution.</span>
+        </div>
+        <div id="benchOut" class="bench"></div>
+      </div>
+      <div class="tab" id="tab-data" hidden>
+        <div class="sweep-form">
+          <button id="csvBtn" class="ghost">Download pattern CSV</button>
+          <button id="jsonBtn" class="ghost">Download metrics JSON</button>
+          <button id="sweepCsvBtn" class="ghost">Download sweep CSV</button>
+        </div>
+        <p class="hint">CSV columns: theta_deg, phi_deg, total, theta, phi, rhcp, lhcp (dBi). Coordinates: Z up, θ from +Z, φ from +X toward +Y.</p>
+      </div>
+    </div>
+  </section>
+
+  <aside class="side right">
+    <section>
+      <h2>Results</h2>
+      <div id="metrics" class="metrics"></div>
+    </section>
+    <section>
+      <h2>Model</h2>
+      <dl id="info" class="info"></dl>
+      <ul id="notes" class="notes"></ul>
+    </section>
+  </aside>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
