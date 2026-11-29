@@ -8,6 +8,7 @@
 ![Apple GPU](https://img.shields.io/badge/GPU-Apple%20Metal%20(MLX)-000000?logo=apple&logoColor=white)
 ![three.js](https://img.shields.io/badge/UI-three.js-049EF4?logo=threedotjs&logoColor=white)
 ![No build step](https://img.shields.io/badge/web-no%20build%20step-2b9a55)
+[![License: MIT](https://img.shields.io/badge/license-MIT-e08a1e)](LICENSE)
 
 <img src="docs/images/hero.png" alt="Full-wave simulation of a 2×2 patch array: 3D radiation pattern over the board with surface currents" width="100%">
 
@@ -247,5 +248,9 @@ Not yet compared with measurements (VNA) or a commercial solver.
 - FR4 loss is set for the band centre; εr of real FR4 varies (4.2–4.6), which shifts resonances by a few %.
 - Wire MoM: thin-wire approximation (segments λ/10 … 2× radius); booms and mounts are not modelled.
 - Patch model (analytic presets): no mutual coupling, infinite ground.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
 
 <sub>three.js © its authors (MIT), vendored in `web/vendor/`. Images in `docs/images/` are screenshots and plots produced by this tool.</sub>
