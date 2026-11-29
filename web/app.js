@@ -265,7 +265,7 @@ function buildAntenna() {
   const s = state.modelScale / Math.max(geo.extent, 1e-9);
   const segs = [];
   for (const w of geo.wires) for (let i = 0; i < w.points.length - 1; i++) {
-    segs.push({ a: w.points[i], b: w.points[i + 1], r: w.radius, c: (w.current[i] + w.current[i + 1]) / 2 });
+    segs.push({ a: w.points[i], b: w.points[i + 1], r: w.radius, c: (w.current[i] + w.current[i + 1]) / 2, passive: !!w.passive });
   }
   if (segs.length) {
     const cyl = new THREE.CylinderGeometry(1, 1, 1, 10, 1, false);
@@ -278,7 +278,9 @@ function buildAntenna() {
       const rad = Math.max(sg.r * s, 0.0075);
       m.compose(a.add(b).multiplyScalar(0.5), q, new THREE.Vector3(rad, len * 1.02, rad));
       inst.setMatrixAt(i, m);
-      if (state.opts.currentColor) c.setRGB(...cmap(0.12 + 0.88 * sg.c), THREE.SRGBColorSpace); else c.set('#c8ccd2');
+      if (sg.passive) c.set('#7d848e');
+      else if (state.opts.currentColor) c.setRGB(...cmap(0.12 + 0.88 * sg.c), THREE.SRGBColorSpace);
+      else c.set('#c8ccd2');
       inst.setColorAt(i, c);
     });
     inst.instanceColor.needsUpdate = true;
@@ -301,6 +303,13 @@ function buildAntenna() {
       pts.push(new THREE.Vector3(u * gx, -gy / 2, 0), new THREE.Vector3(u * gx, gy / 2, 0), new THREE.Vector3(-gx / 2, u * gy, 0), new THREE.Vector3(gx / 2, u * gy, 0));
     }
     g.antenna.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#8fb0c8', transparent: true, opacity: 0.6 })));
+  }
+  if (geo.board && geo.board.length) {
+    const pts = [];
+    for (const poly of geo.board) for (let i = 0; i < poly.length - 1; i++) {
+      pts.push(new THREE.Vector3(poly[i][0] * s, poly[i][1] * s, -0.002), new THREE.Vector3(poly[i + 1][0] * s, poly[i + 1][1] * s, -0.002));
+    }
+    g.antenna.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#5fae6e' })));
   }
   for (const f of geo.feeds) {
     const dot = new THREE.Mesh(new THREE.SphereGeometry(0.017, 14, 10), new THREE.MeshBasicMaterial({ color: '#ff3d6e' }));
@@ -748,6 +757,23 @@ function selectPreset(id) {
   renderPresets(); renderForm(); drawSweep(); save();
   analyze();
 }
+async function importDesign(file) {
+  if (!file) return;
+  setBusy(1, 'Importing…');
+  try {
+    const content = await file.text();
+    const r = await api('/api/import', { name: file.name, content });
+    const i = state.presets.findIndex((p) => p.id === r.preset.id);
+    if (i >= 0) state.presets[i] = r.preset; else state.presets.push(r.preset);
+    delete state.paramsById[r.preset.id];
+    state.result = null;
+    banner('');
+    selectPreset(r.preset.id);
+  } catch (e) { banner(e.message); } finally {
+    setBusy(-1);
+    $('importFile').value = '';
+  }
+}
 async function runSweep() {
   const p = preset(), btn = $('sweepBtn');
   btn.disabled = true;
@@ -859,6 +885,8 @@ function bindUi() {
   });
   $('allComps').addEventListener('change', (e) => { state.allComps = e.target.checked; drawCuts(); });
   $('sweepBtn').addEventListener('click', runSweep);
+  $('importBtn').addEventListener('click', () => $('importFile').click());
+  $('importFile').addEventListener('change', (e) => importDesign(e.target.files[0]));
   $('benchBtn').addEventListener('click', runBench);
   $('csvBtn').addEventListener('click', exportCsv);
   $('sweepCsvBtn').addEventListener('click', exportSweepCsv);

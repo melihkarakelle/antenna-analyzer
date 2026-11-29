@@ -77,7 +77,7 @@ def feed_offset_for(r_target, length, w, h, eps_r, tan_d):
     return float(length / np.pi * np.arcsin(np.sqrt(ratio)))
 
 
-def far_field(theta, phi, freq, length, w, h, eps_r, centres):
+def far_field(theta, phi, freq, length, w, h, eps_r, centres, weights=None):
     """Return (F_theta, F_phi) on the theta x phi grid (radians), arbitrary scale.
 
     Electric surface current model: TM10 current J_x = cos(pi x / L) on the
@@ -101,8 +101,10 @@ def far_field(theta, phi, freq, length, w, h, eps_r, centres):
     den = np.where(np.abs(den) < 1e-9, 1e-9, den)
     shape = np.sinc(k0 * w * st * sp / (2 * np.pi)) * np.cos(ax) / den
     af = np.zeros_like(th, dtype=complex)
-    for x, y in centres:
-        af += np.exp(1j * k0 * st * (x * cp + y * sp))
+    if weights is None:
+        weights = np.ones(len(centres))
+    for (x, y), wgt in zip(centres, weights):
+        af += wgt * np.exp(1j * k0 * st * (x * cp + y * sp))
     e_th = np.where(upper, cp * g_slab * shape * af, 0)
     e_ph = np.where(upper, -sp * f_slab * shape * af, 0)
     return e_th, e_ph

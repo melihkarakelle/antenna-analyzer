@@ -138,3 +138,6 @@ button.small { padding: 2px 8px; font-size: 12px; }
   .cut canvas { height: 280px; flex: none; }
   .metrics { grid-template-columns: 1fr 1fr; }
 }
+
+button.import { width: 100%; margin-top: 10px; }
+.import-hint { margin-top: 6px; font-size: 11px; }

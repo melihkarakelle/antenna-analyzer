@@ -50,6 +50,8 @@ def _route(path, body):
         return compute(lambda a: a.sweep(body.get("type"), body.get("params") or {},
                                          body.get("start_mhz"), body.get("stop_mhz"),
                                          body.get("points", 41), body.get("backend")))
+    if path == "/api/import":
+        return compute(lambda a: a.import_design(body.get("name"), body.get("content")))
     if path == "/api/benchmark":
         return compute(lambda a: a.benchmark(body.get("type"), body.get("params") or {},
                                              body.get("resolution_deg", 1)))
@@ -90,7 +92,7 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         try:
             length = int(self.headers.get("Content-Length") or 0)
-            if length > 1_000_000:
+            if length > 5_000_000:
                 return self._send(400, {"ok": False, "error": "Request too large."})
             body = json.loads(self.rfile.read(length) or b"{}")
             if not isinstance(body, dict):

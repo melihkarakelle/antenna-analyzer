@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import base64
 import copy
+import os
 import time
+from pathlib import Path
 
 import numpy as np
 
 from . import backend as be
+from . import easyeda
 from . import patch as pm
 from . import post
+from . import quasistatic as qs
 from .mom import C0, Feed, Wire, WireSolver, radiation_intensity_scale
+
+DESIGNS = Path(__file__).resolve().parent.parent / "designs"
 
 MATERIALS = {"ideal": None, "copper": 5.8e7, "aluminium": 3.5e7, "steel": 1.4e6}
 MATERIAL_OPTIONS = [
@@ -121,7 +127,117 @@ def build_patch(p):
             "tan_d": tan_d, "feed_offset": off, "centres": centres, "notes": notes}
 
 
-BUILDERS = {"dipole": build_dipole, "yagi": build_yagi, "helix": build_helix, "patch": build_patch}
+_PCB_CACHE = {}
+
+
+def design_path(name):
+    name = os.path.basename(str(name or ""))
+    path = DESIGNS / name
+    if not name or not path.is_file():
+        raise UserError(f"Design file not found: {name}")
+    return path
+
+
+def build_pcb(p):
+    path = design_path(p.get("file"))
+    seg = _num(p, "seg_mm", 1, 20) * 1e-3
+    key = (str(path), path.stat().st_mtime, seg)
+    if key not in _PCB_CACHE:
+        try:
+            _PCB_CACHE[key] = easyeda.build(path.read_text(encoding="utf-8"), seg)
+        except easyeda.ImportErrorPCB as exc:
+            raise UserError(str(exc))
+    net = _PCB_CACHE[key]
+    eps_r = _num(p, "eps_r", 1, 20)
+    h = _num(p, "h_mm", 0.05, 10) * 1e-3
+    tan_d = _num(p, "tan_d", 0, 0.1)
+    mode = p.get("substrate", "coupled")
+    wires = []
+    for w in net["wires"]:
+        delta = qs.strip_loading(round(w["width"], 7), h, eps_r, tan_d) if mode != "none" else 0.0
+        wires.append(Wire(w["pts"], w["width"] / 4, w["role"], delta))
+    couplings = []
+    if mode == "coupled":
+        for i, j, lat, gap in easyeda.coupled_pairs(net["wires"]):
+            dp = qs.coupled_loading(round(net["wires"][i]["width"], 7), round(net["wires"][j]["width"], 7),
+                                    round(gap, 7), h, eps_r, tan_d)
+            couplings.append({"a": i, "b": j, "dP": dp, "spacing": lat})
+    fl = net["feed_line"]
+    z0, eeff, alpha = qs.microstrip(round(fl["w_top"], 7), round(fl["w_gnd"], 7), h, eps_r, tan_d)
+    notes = [f"Imported from {path.name} (EasyEDA). Board in the XY plane: PCB top → +X, "
+             "top copper facing +Z.",
+             "Printed strips are thin wires of radius width/4; the substrate is included as "
+             + {"coupled": "quasi-static loading of each strip plus coupling between close parallel strips.",
+              "isolated": "quasi-static loading of each strip (no coupling between strips).",
+              "none": "nothing (free space — for comparison only)."}[mode],
+             f"Feed: {net['connector']['name']}. Microstrip feed line {fl['length'] * 1e3:.1f} mm, "
+             f"{fl['w_top'] * 1e3:.2f} mm over a {fl['w_gnd'] * 1e3:.2f} mm ground strip: "
+             f"Z0 = {z0:.1f} Ω, εeff = {eeff:.2f}. Impedance, SWR and return loss are at the connector.",
+             "The feed cable is assumed not to carry current (common-mode choke / ferrite)."]
+    notes += net["warnings"]
+    return {"kind": "wire", "name": path.stem.replace("_", " "), "wires": wires,
+            "feeds": [Feed(net["port_wire"], 0)], "ground": False, "couplings": couplings,
+            "tl": {"z0": z0, "eeff": eeff, "alpha": alpha, "length": fl["length"]},
+            "extra_lines": [{"role": "Feed line (microstrip, transmission-line model)",
+                             "points": fl["pts"], "radius": fl["w_top"] / 4}],
+            "board": net["outline"], "feed_marks": [net["connector"]["pos"]],
+            "port_point": net["port_point"], "notes": notes}
+
+
+def build_patch_feednet(p):
+    """2x2 inset-fed patch array with a corporate feed (50 ohm lines, 70.7 ohm
+    quarter-wave transformers). Right column fed from the opposite side
+    (current reversed) through an extra half-wave line, as in the classic
+    '180 degree phase shifter' layout."""
+    m = build_patch(dict(p, nx=2, ny=2))
+    length, w, h, eps_r, tan_d = m["length"], m["width"], m["h"], m["eps_r"], m["tan_d"]
+    f0 = float(pm.resonance(length, w, eps_r, h))
+    z50, e50, a50 = qs.microstrip(round(_num(p, "w50_mm", 0.05, 20) * 1e-3, 7), 0.05, h, eps_r, tan_d)
+    z70, e70, a70 = qs.microstrip(round(_num(p, "w70_mm", 0.05, 20) * 1e-3, 7), 0.05, h, eps_r, tan_d)
+    l70 = C0 / (f0 * np.sqrt(e70)) / 4
+    l50h = C0 / (f0 * np.sqrt(e50)) / 2
+    mode = p.get("right_feed", "phase180")
+
+    def weights(freq):
+        # centres order: x outer loop (left column first), y inner
+        right = 1.0 + 0j
+        if mode in ("phase180", "mirror_only"):
+            right = -1.0                                     # fed from the other side
+        if mode == "phase180":
+            right *= np.exp(-1j * np.pi * freq / f0)          # extra half-wave line
+        return np.array([1, 1, right, right], dtype=complex)
+
+    def network(z_e, freq):
+        tl = qs.tl_transform
+        col = tl(z_e, z70, e70, l70, freq, a70) / 2           # two patches in parallel
+        left = tl(col, z70, e70, l70, freq, a70)
+        right = col
+        if mode == "phase180":
+            right = tl(col, z50, e50, l50h, freq, a50)
+        right = tl(right, z70, e70, l70, freq, a70)
+        return left * right / (left + right)
+
+    m.update({"name": "Patch array 2×2 with 180° phase shifter", "weights": weights, "network": network,
+              "feed_sign": [1, 1, 1, 1] if mode == "same" else [1, 1, -1, -1]})
+    m["notes"] = [
+        "Analytic cavity model per patch (TM10, infinite ground) and array factor; "
+        "mutual coupling and feed-line radiation are ignored.",
+        "Patches 2 and 4 are fed from the opposite side, which reverses their current; "
+        + {"phase180": "the extra half-wave line (180° at the design frequency) brings them back "
+                       "in phase. Away from that frequency the line's phase drifts and the beam squints.",
+           "mirror_only": "without the phase line the two columns radiate in anti-phase (null at broadside).",
+           "same": "here all four are fed from the same side, in phase."}[mode],
+        f"Feed network: 50 Ω lines (Z0 = {z50:.1f} Ω, εeff {e50:.2f}) and 70.7 Ω quarter-wave "
+        f"transformers (Z0 = {z70:.1f} Ω, length {l70 * 1e3:.2f} mm) designed for the patch "
+        f"resonance {f0 / 1e9:.3f} GHz; ideal tees, no line or radiation loss in the network. "
+        "Impedance is at the port.",
+        "Substrate assumed from the drawing (1.6 mm = 50 Ω, 0.9 mm = 70.7 Ω fit Rogers RT5880, "
+        "εr 2.2, 0.508 mm); change it if the board is different.",
+    ]
+    return m
+
+
+BUILDERS = {"pcb": build_pcb, "patch_feednet": build_patch_feednet, "dipole": build_dipole, "yagi": build_yagi, "helix": build_helix, "patch": build_patch}
 
 
 # ----------------------------------------------------------------- presets
@@ -167,6 +283,28 @@ _ARRAY_SCHEMA = [_f("nx", "Elements along X", "", 1, 8, 1), _f("ny", "Elements a
                  _f("dx_mm", "X spacing", "mm", 1, 2000, 0.5), _f("dy_mm", "Y spacing", "mm", 1, 2000, 0.5)]
 
 
+_PCB_SCHEMA = [_FREQ, _f("eps_r", "Substrate εr", "", 1, 20, 0.05),
+               _f("h_mm", "Substrate thickness", "mm", 0.05, 10, 0.05),
+               _f("tan_d", "Loss tangent", "", 0, 0.1, 0.001),
+               {"key": "substrate", "label": "Substrate model",
+                "options": [{"value": "coupled", "label": "Strip loading + coupling"},
+                            {"value": "isolated", "label": "Strip loading only"},
+                            {"value": "none", "label": "None (free space)"}]},
+               _f("seg_mm", "Segment length", "mm", 1, 20, 0.5), _MAT]
+
+
+def pcb_preset(file_name, freq_mhz=868.0, pid=None, name=None, group="Imported PCB"):
+    stem = Path(file_name).stem
+    return {"id": pid or "pcb_" + "".join(c if c.isalnum() else "_" for c in stem.lower()),
+            "name": name or stem.replace("_", " "), "group": group, "type": "pcb",
+            "description": f"EasyEDA design {file_name}: printed strips with the FR4 substrate, fed "
+                           "through the RF connector and its microstrip line.",
+            "sweep": {"start_mhz": round(freq_mhz * 0.85), "stop_mhz": round(freq_mhz * 1.15), "points": 61},
+            "params": {"freq_mhz": freq_mhz, "eps_r": 4.4, "h_mm": 1.6, "tan_d": 0.02,
+                       "substrate": "coupled", "seg_mm": 2.0, "material": "copper", "file": file_name},
+            "schema": _PCB_SCHEMA}
+
+
 def _patch_params(freq_mhz, eps_r, h_mm, tan_d, nx, ny, spacing_mm):
     length, w = pm.design(freq_mhz * 1e6, eps_r, h_mm * 1e-3)
     off = pm.feed_offset_for(50.0, length, w, h_mm * 1e-3, eps_r, tan_d)
@@ -177,6 +315,8 @@ def _patch_params(freq_mhz, eps_r, h_mm, tan_d, nx, ny, spacing_mm):
 
 def _presets():
     return [
+        pcb_preset("PCB_868mhz_2026-11-29.json", 868.0, "pcb_yagi3_868", "PCB Yagi 3-element · 868 MHz (yours)",
+                   "Your designs"),
         {"id": "yagi3_868", "name": "Yagi 3-element · 868 MHz", "group": "Yagi", "type": "yagi",
          "description": "Reflector + driven + 1 director. Compact directional antenna for LoRa / ISM 868.",
          "sweep": {"start_mhz": 800, "stop_mhz": 940, "points": 41},
@@ -202,6 +342,24 @@ def _presets():
          "sweep": {"start_mhz": 2300, "stop_mhz": 2580, "points": 57},
          "params": _patch_params(2440, 4.4, 1.6, 0.02, 2, 2, 80.0),
          "schema": _PATCH_SCHEMA + _ARRAY_SCHEMA},
+        {"id": "patch2x2_phased", "name": "Patch 2×2, 180° phase shifter · 5.97 GHz",
+         "group": "Patch", "type": "patch_feednet",
+         "description": "Inset-fed 2×2 array (16.7 × 19 mm patches, 25 mm pitch) with a corporate "
+                        "feed; the right column is fed from the opposite side through a 180° line. "
+                        "Substrate assumed Rogers RT5880 0.508 mm.",
+         "sweep": {"start_mhz": 5500, "stop_mhz": 6400, "points": 61},
+         "params": {"freq_mhz": 5970, "length_mm": 16.7, "width_mm": 19.0, "h_mm": 0.508, "eps_r": 2.2,
+                    "tan_d": 0.0009, "feed_offset_mm": round(pm.feed_offset_for(50.0, 16.7e-3, 19e-3, 0.508e-3,
+                                                                                 2.2, 0.0009) * 1e3, 2),
+                    "dx_mm": 25.0, "dy_mm": 25.0, "w50_mm": 1.6, "w70_mm": 0.9, "right_feed": "phase180"},
+         "schema": _PATCH_SCHEMA + [
+             _f("dx_mm", "X spacing", "mm", 1, 2000, 0.5), _f("dy_mm", "Y spacing", "mm", 1, 2000, 0.5),
+             _f("w50_mm", "50 Ω line width", "mm", 0.05, 20, 0.05),
+             _f("w70_mm", "70.7 Ω line width", "mm", 0.05, 20, 0.05),
+             {"key": "right_feed", "label": "Patches 2 and 4",
+              "options": [{"value": "phase180", "label": "Mirrored feed + 180° line (as drawn)"},
+                          {"value": "mirror_only", "label": "Mirrored feed, no phase line"},
+                          {"value": "same", "label": "Same-side feed, in phase"}]}]},
         {"id": "helix_135", "name": "Right-hand helix · 135 MHz", "group": "Helix", "type": "helix",
          "description": "Axial-mode helix, circumference ≈ 1.1 λ, 13° pitch angle, 6 turns, over a ground plane. RHCP.",
          "sweep": {"start_mhz": 100, "stop_mhz": 180, "points": 33},
@@ -227,9 +385,43 @@ def _presets():
 PRESETS = _presets()
 
 
+def _imported_presets():
+    known = {p["params"].get("file") for p in PRESETS if p["type"] == "pcb"}
+    out = []
+    if DESIGNS.is_dir():
+        for path in sorted(DESIGNS.glob("*.json")):
+            if path.name in known:
+                continue
+            f = easyeda.guess_freq_mhz(path.read_text(encoding="utf-8", errors="replace")) or 868.0
+            out.append(pcb_preset(path.name, f))
+    return out
+
+
 def presets_payload():
     return {"backends": be.available(), "default_backend": be.default(),
-            "presets": copy.deepcopy(PRESETS)}
+            "presets": copy.deepcopy(PRESETS) + _imported_presets()}
+
+
+def import_design(name, content):
+    """Validate an uploaded EasyEDA JSON, store it in designs/ and return its preset."""
+    if not isinstance(content, str) or not content.strip():
+        raise UserError("The file is empty.")
+    if len(content) > 4_000_000:
+        raise UserError("The file is too large (max 4 MB).")
+    stem = Path(os.path.basename(str(name or "design"))).stem
+    stem = "".join(c if c.isalnum() or c in "-_." else "_" for c in stem)[:80] or "design"
+    try:
+        easyeda.build(content)
+    except easyeda.ImportErrorPCB as exc:
+        raise UserError(str(exc))
+    DESIGNS.mkdir(exist_ok=True)
+    path = DESIGNS / f"{stem}.json"
+    path.write_text(content, encoding="utf-8")
+    for p in PRESETS:
+        if p["type"] == "pcb" and p["params"].get("file") == path.name:
+            return {"ok": True, "preset": copy.deepcopy(p)}
+    f = easyeda.guess_freq_mhz(content) or 868.0
+    return {"ok": True, "preset": pcb_preset(path.name, f)}
 
 
 # ----------------------------------------------------------------- analysis
@@ -268,9 +460,17 @@ def _patch_solution(model, freq):
 
 
 def _patch_pattern(model, freq, circuit, theta, phi):
+    weights = model["weights"](freq) if model.get("weights") else None
     f_t, f_p = pm.far_field(theta, phi, freq, model["length"], model["width"], model["h"],
-                            model["eps_r"], model["centres"])
+                            model["eps_r"], model["centres"], weights)
     return post.Pattern(theta, phi, f_t, f_p, efficiency=circuit["eff"], ground=True)
+
+
+def _at_connector(model, z_port, freq):
+    tl = model.get("tl")
+    if not tl:
+        return z_port
+    return complex(qs.tl_transform(z_port, tl["z0"], tl["eeff"], tl["length"], freq, tl["alpha"]))
 
 
 def _b64(arr):
@@ -296,13 +496,16 @@ def analyze(kind, params, resolution_deg=2.0, backend=None):
     geometry = {"wires": [], "patches": [], "ground": None, "feeds": []}
 
     if model["kind"] == "wire":
-        solver = WireSolver(model["wires"], model["feeds"], model["ground"])
+        solver = WireSolver(model["wires"], model["feeds"], model["ground"], couplings=model.get("couplings"))
         sol = solver.solve(freq, _sigma(params))
         timings.update(sol.timings)
         t0 = time.perf_counter()
         pat, balance = _wire_pattern(model, sol, theta, phi, backend)
         timings["farfield"] = (time.perf_counter() - t0) * 1e3
-        zin = sol.zin
+        zin = _at_connector(model, sol.zin, freq)
+        if model.get("tl"):
+            notes.append(f"Impedance at the antenna port (end of the feed line): {sol.zin.real:.1f} "
+                         f"{'−' if sol.zin.imag < 0 else '+'} j{abs(sol.zin.imag):.1f} Ω.")
         i_max = max(float(np.max(np.abs(c))) for c in sol.node_currents) or 1.0
         pts_all = []
         for w, cur in zip(model["wires"], sol.node_currents):
@@ -310,8 +513,18 @@ def analyze(kind, params, resolution_deg=2.0, backend=None):
                                       "points": np.round(w.points, 6).tolist(),
                                       "current": np.round(np.abs(cur) / i_max, 4).tolist()})
             pts_all.append(w.points)
-        for f in model["feeds"]:
-            geometry["feeds"].append(np.round(model["wires"][f.wire].points[f.node], 6).tolist())
+        for line in model.get("extra_lines", []):
+            geometry["wires"].append({"role": line["role"], "radius": line["radius"],
+                                      "points": np.round(line["points"], 6).tolist(),
+                                      "current": [0.0] * len(line["points"]), "passive": True})
+            pts_all.append(line["points"])
+        if model.get("feed_marks"):
+            geometry["feeds"] = [np.round(np.asarray(p), 6).tolist() for p in model["feed_marks"]]
+        else:
+            for f in model["feeds"]:
+                geometry["feeds"].append(np.round(model["wires"][f.wire].points[f.node], 6).tolist())
+        if model.get("board"):
+            geometry["board"] = [np.round(o, 6).tolist() for o in model["board"]]
         extent = float(np.max(np.linalg.norm(np.vstack(pts_all), axis=1)))
         if model["ground"]:
             s = float(model.get("ground_size", 2 * extent))
@@ -329,12 +542,18 @@ def analyze(kind, params, resolution_deg=2.0, backend=None):
         pat = _patch_pattern(model, freq, circuit, theta, phi)
         timings["farfield"] = (time.perf_counter() - t0) * 1e3
         zin, balance = circuit["z"], None
+        if model.get("network"):
+            notes.append(f"Single patch impedance: {circuit['z'].real:.1f} "
+                         f"{'−' if circuit['z'].imag < 0 else '+'} j{abs(circuit['z'].imag):.1f} Ω.")
+            zin = complex(model["network"](circuit["z"], freq))
         backend = "numpy"
         ln, wd, h = model["length"], model["width"], model["h"]
-        for cx, cy in model["centres"]:
+        signs = model.get("feed_sign") or [1] * len(model["centres"])
+        for (cx, cy), sg in zip(model["centres"], signs):
+            fx = float(cx - sg * model["feed_offset"])
             geometry["patches"].append({"center": [float(cx), float(cy), h], "size": [ln, wd],
-                                        "feed": [float(cx + model["feed_offset"]), float(cy), h]})
-            geometry["feeds"].append([float(cx + model["feed_offset"]), float(cy), h])
+                                        "feed": [fx, float(cy), h]})
+            geometry["feeds"].append([fx, float(cy), h])
         span = np.max(np.abs(model["centres"]), axis=0) if len(model["centres"]) else np.zeros(2)
         gx, gy = 2 * span[0] + ln + 0.3 * lam, 2 * span[1] + wd + 0.3 * lam
         geometry["ground"] = {"z": 0.0, "size": [float(gx), float(gy)], "infinite": True}
@@ -379,16 +598,16 @@ def sweep(kind, params, start_mhz, stop_mhz, points, backend=None):
     out = {k: [] for k in ("r", "x", "swr", "return_loss_db", "gain_dbi", "front_back_db")}
     solver = None
     if model["kind"] == "wire":
-        solver = WireSolver(model["wires"], model["feeds"], model["ground"])
+        solver = WireSolver(model["wires"], model["feeds"], model["ground"], couplings=model.get("couplings"))
     for f in freqs:
         if solver is not None:
             sol = solver.solve(float(f), _sigma(params))
             pat, _ = _wire_pattern(model, sol, theta, phi, "numpy")
-            z = sol.zin
+            z = _at_connector(model, sol.zin, float(f))
         else:
             circuit = _patch_solution(model, float(f))
             pat = _patch_pattern(model, float(f), circuit, theta, phi)
-            z = circuit["z"]
+            z = complex(model["network"](circuit["z"], float(f))) if model.get("network") else circuit["z"]
         m = pat.metrics()
         mm = post.match_metrics(z)
         out["r"].append(round(mm["z_real"], 3))
@@ -413,7 +632,7 @@ def benchmark(kind, params, resolution_deg=1.0):
         return {"ok": True, "directions": len(theta) * len(phi), "sources": len(model["centres"]),
                 "note": "The patch model is analytic; the GPU is not used.",
                 "results": [{"backend": "numpy", "farfield_ms": round(ms, 2)}]}
-    sol = WireSolver(model["wires"], model["feeds"], model["ground"]).solve(freq, _sigma(params))
+    sol = WireSolver(model["wires"], model["feeds"], model["ground"], couplings=model.get("couplings")).solve(freq, _sigma(params))
     dirs = post.directions(theta, phi).reshape(-1, 3)
     results = []
     for name in be.available():
