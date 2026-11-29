@@ -19,6 +19,7 @@ import numpy as np
 from . import fdtd as F
 from . import fdtd_boards as FB
 from . import fdtd_scene as S
+from . import patch_design as PD
 from . import post
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -56,6 +57,14 @@ def job_spec(kind, params):
         spec["w70_mm"] = float(p.get("w70_mm", 0.9))
         spec["inset_mm"] = float(p.get("inset_mm", 5.0))
         spec["slot_mm"] = float(p.get("slot_mm", 0.8))
+    elif kind == "fdtd_patch_fr4":
+        spec["band"] = [float(p.get("band_lo_mhz", 4600)), float(p.get("band_hi_mhz", 7000))]
+        spec["cell_mm"] = 0.3
+        spec["f0_mhz"] = float(p.get("f0_mhz", 5800))
+        spec["L_mm"] = float(p.get("L_mm", 11.8))
+        spec["inset_mm"] = float(p.get("inset_mm", 2.8))
+        spec["slot_mm"] = float(p.get("slot_mm", 1.0))
+        spec["pitch_lambda"] = float(p.get("pitch_lambda", 0.55))
     else:
         raise ValueError(f"Unknown full-wave type: {kind}")
     lo, hi = spec["band"]
@@ -78,6 +87,10 @@ def make_board(spec):
     if spec["kind"] == "fdtd_pcb":
         text = (DESIGNS / spec["file"]).read_text(encoding="utf-8")
         return FB.board_from_easyeda(text, eps, tan_d, h, t)
+    if spec["kind"] == "fdtd_patch_fr4":
+        d = PD.design(spec["f0_mhz"] * 1e6, eps, h, tan_d, spec["pitch_lambda"], spec["slot_mm"] * 1e-3,
+                      spec["L_mm"] * 1e-3, spec["inset_mm"] * 1e-3)
+        return PD.board_array(d, t)
     return FB.board_patch2x2(eps, tan_d, h, t, spec["w50_mm"] * 1e-3, spec["w70_mm"] * 1e-3,
                              spec["inset_mm"] * 1e-3, spec["slot_mm"] * 1e-3)
 
@@ -85,7 +98,10 @@ def make_board(spec):
 def dft_freqs(spec, n=13):
     lo, hi = spec["band"]
     span = hi - lo
-    return np.linspace(lo + 0.1 * span, hi - 0.1 * span, n) * 1e6
+    f = list(np.linspace(lo + 0.1 * span, hi - 0.1 * span, n))
+    if spec.get("f0_mhz"):                    # always record the design frequency exactly
+        f = sorted(set(f + [spec["f0_mhz"]]))
+    return np.array(f) * 1e6
 
 
 # ----------------------------------------------------------------- simulate (job process)

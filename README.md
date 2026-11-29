@@ -84,6 +84,10 @@ a coaxial probe through the board).
   stays responsive; results are cached in `cache/fdtd/`.
 - Checked against the MoM solver on a strip dipole: same directivity
   (2.13 dBi), radiated/accepted power 1.00, resonance within ~5 %.
+- `core/patch_design.py`: the 2×2 phased array redesigned for any substrate
+  (Hammerstad-Jensen microstrip synthesis, Kirschning-Jansen dispersion);
+  preset "FR4 redesign 5.8 GHz" uses patch length 11.80 mm and inset 2.80 mm
+  tuned with single-patch FDTD runs (SWR 1.06 at 5.80 GHz).
 - The UI shows the surface current on the copper (magnitude, and animated
   instantaneous flow with arrows).
 
