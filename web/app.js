@@ -17,7 +17,8 @@ const CMAP = ['#161a3a', '#23408f', '#1c7fb0', '#1fae8e', '#8fd04a', '#f2d23c', 
 const state = {
   presets: [], presetId: null, paramsById: {}, result: null, sweep: null, sweepFor: null,
   comp: 'total', scale: '40', opacity: 0.7, modelScale: 0.45, res: '2', backend: 'auto',
-  opts: { showPattern: true, showMesh: true, showAntenna: true, currentColor: true, showAxes: true, showRings: true, autoRotate: false },
+  opts: { showPattern: true, showMesh: true, showAntenna: true, currentColor: true, showAxes: true, showRings: true, autoRotate: false, showCurrents: true, animateFlow: true },
+  job: null,
   cuts: ['az', 'el'], allComps: false, theme: 'dark', reqId: 0, busy: 0,
 };
 
@@ -110,7 +111,14 @@ function initScene() {
   resizeScene();
   canvas.addEventListener('pointermove', onHover);
   canvas.addEventListener('pointerleave', () => { $('hover').hidden = true; });
+  let last = performance.now();
   renderer.setAnimationLoop(() => {
+    const now = performance.now();
+    if (view.cu && state.opts.showCurrents && state.opts.animateFlow) {
+      view.cuPhase = (view.cuPhase + (now - last) / 1000 * Math.PI) % (2 * Math.PI);   // 0.5 cycle per second
+      updateCurrents();
+    }
+    last = now;
     controls.autoRotate = state.opts.autoRotate;
     controls.autoRotateSpeed = 1.2;
     controls.update();
@@ -261,8 +269,10 @@ function buildPeakMarker() {
 function buildAntenna() {
   const { g } = view;
   disposeGroup(g.antenna);
+  view.cu = null;
   const geo = state.result.geometry;
   const s = state.modelScale / Math.max(geo.extent, 1e-9);
+  if (geo.copper && state.result.currents) buildCopper(geo, s);
   const segs = [];
   for (const w of geo.wires) for (let i = 0; i < w.points.length - 1; i++) {
     segs.push({ a: w.points[i], b: w.points[i + 1], r: w.radius, c: (w.current[i] + w.current[i + 1]) / 2, passive: !!w.passive });
@@ -699,15 +709,18 @@ function renderMetrics() {
   ].join('');
   const t = i.timings_ms, rows = [
     ['Model', i.name], ['Solver', i.solver], ['Frequency', `${fmt(i.freq_mhz, 1)} MHz`], ['Wavelength', `${fmt(i.wavelength_mm, 1)} mm`],
-    ['Segments / unknowns', i.segments ? `${i.segments} / ${i.unknowns}` : '—'],
+    i.cells ? ['Cells / time steps', `${(i.cells / 1e6).toFixed(2)} M / ${i.steps.toLocaleString('en-US')}`]
+      : ['Segments / unknowns', i.segments ? `${i.segments} / ${i.unknowns}` : '—'],
     ['Directions', (i.directions || 0).toLocaleString('en-US')], ['Backend', BACKEND_LABEL[i.backend] || i.backend],
-    ['Matrix fill', t.fill != null ? `${fmt(t.fill, 1)} ms` : '—'], ['Solve', t.solve != null ? `${fmt(t.solve, 2)} ms` : '—'],
-    ['Far field', `${fmt(t.farfield, 1)} ms`], ['Total', `${fmt(t.total, 1)} ms`],
+    ...(i.cells ? [['Run time', `${(t.total / 60000).toFixed(1)} min`]] : [['Matrix fill', t.fill != null ? `${fmt(t.fill, 1)} ms` : '—'], ['Solve', t.solve != null ? `${fmt(t.solve, 2)} ms` : '—']]),
+    ...(i.cells ? [] : [['Far field', `${fmt(t.farfield, 1)} ms`], ['Total', `${fmt(t.total, 1)} ms`]]),
   ];
   $('info').innerHTML = rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
   $('notes').innerHTML = i.notes.map((n) => `<li class="${n.startsWith('Warning') ? 'warn' : ''}">${n}</li>`).join('');
   $('viewTitle').innerHTML = `<b>${i.name}</b> · ${fmt(i.freq_mhz, 1)} MHz · λ ${fmt(i.wavelength_mm, 1)} mm`;
-  $('status').textContent = `${fmt(t.total, 0)} ms · ${BACKEND_LABEL[i.backend] || i.backend}`;
+  $('status').textContent = i.cells
+    ? `Full-wave · ${(i.cells / 1e6).toFixed(1)} M cells · ${(t.total / 60000).toFixed(1)} min run (cached)`
+    : `${fmt(t.total, 0)} ms · ${BACKEND_LABEL[i.backend] || i.backend}`;
 }
 
 // ───────────────────────────────────────────────────────────── actions
@@ -722,6 +735,8 @@ async function analyze() {
   try {
     const r = await api('/api/analyze', { type: p.type, params: params(), resolution_deg: +state.res, backend: state.backend });
     if (id !== state.reqId) return;                       // a newer request is in flight
+    if (r.pending) { watchJob(r.key, id); return; }
+    hideJob();
     r.data = Object.fromEntries(Object.entries(r.pattern.components).map(([k, v]) => [k, decodeF32(v)]));
     r.peak = r.metrics.gain_dbi;
     const first = !state.result || state.result.presetId !== p.id;
@@ -733,6 +748,10 @@ async function analyze() {
     buildAntenna();
     renderMetrics();
     drawCuts();
+    if (r.sweep) {
+      state.sweep = r.sweep;
+      $('sweepInfo').textContent = r.sweep.note || '';
+    }
     if (state.sweep) drawSweep();
   } catch (e) {
     if (id === state.reqId) { banner(e.message); $('status').textContent = 'Error'; }
@@ -741,6 +760,117 @@ async function analyze() {
     if (!state.busy && state.result && id === state.reqId) renderMetrics();
   }
 }
+// ───────────────────────────────────────────────────────────── full-wave jobs
+function hideJob() { $('jobBox').hidden = true; state.job = null; }
+async function watchJob(key, reqId) {
+  state.job = key;
+  const box = $('jobBox');
+  box.hidden = false;
+  $('jobText').textContent = 'Starting the full-wave simulation…';
+  $('jobBar').style.width = '2%';
+  while (state.job === key && reqId === state.reqId) {
+    let st;
+    try { st = await api(`/api/job?key=${encodeURIComponent(key)}`); } catch (e) { banner(e.message); break; }
+    if (st.state === 'done') { hideJob(); analyze(); return; }
+    if (st.state === 'error') { hideJob(); banner(`Simulation failed: ${st.error}`); return; }
+    if (st.state === 'cancelled') { hideJob(); $('status').textContent = 'Cancelled'; return; }
+    const pr = st.progress || {};
+    if (st.state === 'queued') {
+      $('jobText').textContent = `Waiting for the GPU (position ${st.queue_position} in the queue)…`;
+    } else {
+      // progress = how far the field has decayed towards the -45 dB stop level
+      const dec = Math.min(1, Math.max(0, -(pr.decay_db || 0) / 45));
+      const stepFrac = pr.max ? pr.step / pr.max : 0;
+      const frac = Math.max(0.03, Math.min(0.99, 0.15 * Math.min(1, stepFrac * 8) + 0.85 * dec));
+      const el = st.elapsed || pr.elapsed || 0;
+      const eta = frac > 0.08 ? el / frac - el : null;
+      const mmss = (t) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, '0')}`;
+      $('jobBar').style.width = `${(frac * 100).toFixed(1)}%`;
+      $('jobText').textContent = `Full-wave FDTD on the GPU · step ${(pr.step || 0).toLocaleString('en-US')} · field ${pr.decay_db ?? 0} dB · ${mmss(el)} elapsed` + (eta ? ` · ~${mmss(eta)} left` : '');
+    }
+    $('status').textContent = 'Simulating…';
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+}
+
+// ───────────────────────────────────────────────────────────── surface currents
+const COPPER = { top: '#c9853a', bottom: '#9a6a34' };
+function buildCopper(geo, s) {
+  const g = view.g.antenna;
+  const cur = state.result.currents;
+  view.cu = [];
+  view.cuPhase = view.cuPhase || 0;
+  let gmax = 0;
+  for (const L of cur.layers) gmax = Math.max(gmax, L.max);
+  geo.copper.forEach((layer, li) => {
+    const cells = decodeF32(layer.cells);
+    const n = layer.n;
+    const J = cur.layers[li];
+    const jxr = decodeF32(J.jx_re), jxi = decodeF32(J.jx_im), jyr = decodeF32(J.jy_re), jyi = decodeF32(J.jy_im);
+    const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), n);
+    const m = new THREE.Matrix4();
+    const zoff = layer.z * s + (layer.name === 'top' ? 0.002 : -0.002);
+    for (let i = 0; i < n; i++) {
+      m.makeScale(cells[4 * i + 2] * s * 1.02, cells[4 * i + 3] * s * 1.02, 1);
+      m.setPosition(cells[4 * i] * s, cells[4 * i + 1] * s, zoff);
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, new THREE.Color(COPPER[layer.name] || COPPER.top));
+    }
+    g.add(mesh);
+    // arrows on a coarse lattice
+    const pick = [];
+    const spacing = geo.extent * 0.045;
+    const seen = new Set();
+    for (let i = 0; i < n; i++) {
+      const key = `${Math.round(cells[4 * i] / spacing)},${Math.round(cells[4 * i + 1] / spacing)}`;
+      if (!seen.has(key)) { seen.add(key); pick.push(i); }
+    }
+    const cone = new THREE.ConeGeometry(0.5, 1, 6);
+    cone.rotateZ(-Math.PI / 2);                     // point along +x
+    const arrows = new THREE.InstancedMesh(cone, new THREE.MeshBasicMaterial({ color: layer.name === 'top' ? '#ffffff' : '#bfe3ff' }), pick.length);
+    g.add(arrows);
+    view.cu.push({ mesh, arrows, pick, cells, n, jxr, jxi, jyr, jyi, gmax, z: zoff + (layer.name === 'top' ? 0.004 : -0.004), name: layer.name, s, spacing });
+  });
+  updateCurrents();
+}
+function updateCurrents() {
+  if (!view.cu) return;
+  const on = state.opts.showCurrents, anim = state.opts.animateFlow;
+  const ph = view.cuPhase || 0, c = Math.cos(ph), sn = Math.sin(ph);
+  const col = new THREE.Color(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), zAxis = new THREE.Vector3(0, 0, 1);
+  for (const L of view.cu) {
+    const range = 30, ref = L.gmax || 1;
+    for (let i = 0; i < L.n; i++) {
+      if (!on) { col.set(COPPER[L.name] || COPPER.top); L.mesh.setColorAt(i, col); continue; }
+      let mag;
+      if (anim) {
+        const x = L.jxr[i] * c - L.jxi[i] * sn, y = L.jyr[i] * c - L.jyi[i] * sn;
+        mag = Math.hypot(x, y);
+      } else {
+        mag = Math.sqrt(L.jxr[i] ** 2 + L.jxi[i] ** 2 + L.jyr[i] ** 2 + L.jyi[i] ** 2);
+      }
+      const t = Math.max(0, 1 + 20 * Math.log10(Math.max(mag, 1e-30) / ref) / range);
+      col.setRGB(...cmap(t), THREE.SRGBColorSpace);
+      L.mesh.setColorAt(i, col);
+    }
+    L.mesh.instanceColor.needsUpdate = true;
+    L.arrows.visible = on;
+    if (!on) continue;
+    L.pick.forEach((i, a) => {
+      const x = anim ? L.jxr[i] * c - L.jxi[i] * sn : L.jxr[i];
+      const y = anim ? L.jyr[i] * c - L.jyi[i] * sn : L.jyr[i];
+      const mag = Math.hypot(x, y);
+      const k = Math.sqrt(Math.min(1, mag / ref));
+      const len = L.spacing * L.s * 0.9 * k;
+      q.setFromAxisAngle(zAxis, Math.atan2(y, x));
+      m.compose(new THREE.Vector3(L.cells[4 * i] * L.s, L.cells[4 * i + 1] * L.s, L.z), q,
+        new THREE.Vector3(Math.max(len, 1e-6), Math.max(len * 0.45, 1e-6), Math.max(len * 0.45, 1e-6)));
+      L.arrows.setMatrixAt(a, m);
+    });
+    L.arrows.instanceMatrix.needsUpdate = true;
+  }
+}
+
 function defaultCuts() {
   const m = state.result.metrics, pole = m.peak_theta < 12 || m.peak_theta > 168;
   state.cuts = pole ? ['xz', 'yz'] : ['az', 'el'];
@@ -752,6 +882,10 @@ function selectPreset(id) {
   const p = preset();
   if (!state.paramsById[id]) state.paramsById[id] = structuredClone(p.params);
   state.sweep = null;
+  hideJob();
+  const fw = p.type.startsWith('fdtd_');
+  $('sweepBtn').disabled = fw;
+  $('sweepBtn').title = fw ? 'Full-wave results include the frequency sweep automatically.' : '';
   $('swStart').value = p.sweep.start_mhz; $('swStop').value = p.sweep.stop_mhz; $('swPts').value = p.sweep.points;
   $('sweepInfo').textContent = '';
   renderPresets(); renderForm(); drawSweep(); save();
@@ -864,6 +998,7 @@ function bindUi() {
     cb.addEventListener('change', () => {
       state.opts[cb.dataset.opt] = cb.checked;
       if (cb.dataset.opt === 'currentColor' && state.result) buildAntenna();
+      if (cb.dataset.opt === 'showCurrents' || cb.dataset.opt === 'animateFlow') updateCurrents();
       applyViewOptions(); save();
     });
   });
@@ -885,6 +1020,13 @@ function bindUi() {
   });
   $('allComps').addEventListener('change', (e) => { state.allComps = e.target.checked; drawCuts(); });
   $('sweepBtn').addEventListener('click', runSweep);
+  $('jobCancel').addEventListener('click', async () => {
+    const key = state.job;
+    if (!key) return;
+    try { await api('/api/job/cancel', { key }); } catch (e) { banner(e.message); }
+    hideJob();
+    $('status').textContent = 'Cancelled';
+  });
   $('importBtn').addEventListener('click', () => $('importFile').click());
   $('importFile').addEventListener('change', (e) => importDesign(e.target.files[0]));
   $('benchBtn').addEventListener('click', runBench);

@@ -64,6 +64,29 @@ parameter schema.
 - Not modelled: the coax cable (assumed choked), dielectric between different
   strips except close parallel pairs, finite-board edge effects on the slab.
 
+## Full-wave board analysis (FDTD)
+
+Presets marked "full-wave (FDTD)" simulate the whole board directly from its
+layout: every track, arc, copper area, pad and via on its real layer, the FR4
+substrate (εr, tan δ, thickness, board outline with cut-outs), copper of the
+given thickness and the real port (edge SMA between signal and ground pads, or
+a coaxial probe through the board).
+
+- `core/fdtd.py`: Yee FDTD on a graded grid as two custom Metal kernels (MLX),
+  CPML boundaries, resistive voltage-source port, running DFTs.
+- `core/fdtd_scene.py`: rasterisation, port impedance from one broadband run,
+  near-to-far transform on a closed box, surface currents
+  J = n × (H⁺ − H⁻) on every copper layer, copper loss from the skin resistance.
+- `core/fdtd_boards.py`: EasyEDA board → FDTD board; the 2×2 phased patch array
+  traced from its drawing.
+- Runs go to a separate low-priority process (`core/fdtd_job.py`), one at a
+  time, with a GPU memory limit (3 GB) and ~60 % GPU duty cycle so the desktop
+  stays responsive; results are cached in `cache/fdtd/`.
+- Checked against the MoM solver on a strip dipole: same directivity
+  (2.13 dBi), radiated/accepted power 1.00, resonance within ~5 %.
+- The UI shows the surface current on the copper (magnitude, and animated
+  instantaneous flow with arrows).
+
 ## Model limits
 
 - Wires: thin-wire approximation, segments should be shorter than λ/10 and

@@ -12,7 +12,10 @@ import argparse
 import json
 import mimetypes
 import queue
+import subprocess
+import sys
 import threading
+import time
 import traceback
 from concurrent.futures import Future
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,13 +26,13 @@ WEB = ROOT / "web"
 
 # All numerical work runs on one dedicated thread (keeps the GPU backend on a
 # single thread and stops parallel requests from fighting over the CPU).
-_jobs: "queue.Queue" = queue.Queue()
+_compute_q: "queue.Queue" = queue.Queue()
 
 
 def _worker():
     from core import antennas  # noqa: F401  (imports numpy / mlx on this thread)
     while True:
-        fn, fut = _jobs.get()
+        fn, fut = _compute_q.get()
         try:
             fut.set_result(fn(antennas))
         except BaseException as exc:  # noqa: BLE001
@@ -38,14 +41,103 @@ def _worker():
 
 def compute(fn):
     fut: Future = Future()
-    _jobs.put((fn, fut))
+    _compute_q.put((fn, fut))
     return fut.result()
+
+
+# ----------------------------------------------------------------- full-wave jobs
+# One FDTD run at a time (it uses the GPU); each runs in its own low-priority
+# process so it can be cancelled and cannot take the server down with it.
+_jobs = {}
+_job_queue = []
+_job_lock = threading.Lock()
+
+
+def _start_next():
+    with _job_lock:
+        if any(j["state"] == "running" for j in _jobs.values()) or not _job_queue:
+            return
+        key = _job_queue.pop(0)
+        job = _jobs[key]
+        job["state"] = "running"
+        job["started"] = time.time()
+    cmd = [sys.executable, "-u", "-m", "core.fdtd_job", json.dumps(job["spec"])]
+    job["proc"] = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    threading.Thread(target=_watch, args=(key,), daemon=True).start()
+
+
+def _watch(key):
+    job = _jobs[key]
+    proc = job["proc"]
+    for line in proc.stdout:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if ev.get("event") == "progress":
+            job["progress"] = ev
+        elif ev.get("event") == "error":
+            job["error"] = ev.get("error")
+    proc.wait()
+    err = proc.stderr.read()[-2000:]
+    with _job_lock:
+        if job["state"] == "cancelled":
+            pass
+        elif proc.returncode == 0:
+            job["state"] = "done"
+        else:
+            job["state"] = "error"
+            job["error"] = job.get("error") or (err.strip().splitlines() or ["simulation failed"])[-1]
+    _start_next()
+
+
+def submit_job(key, spec):
+    with _job_lock:
+        job = _jobs.get(key)
+        if job and job["state"] in ("running", "queued"):
+            return job
+        _jobs[key] = job = {"state": "queued", "spec": spec, "progress": {}, "error": None}
+        _job_queue.append(key)
+    _start_next()
+    return job
+
+
+def job_status(key):
+    job = _jobs.get(key)
+    if not job:
+        return {"ok": False, "error": "Unknown job."}
+    pos = _job_queue.index(key) + 1 if key in _job_queue else 0
+    out = {"ok": True, "key": key, "state": job["state"], "progress": job["progress"], "error": job["error"],
+           "queue_position": pos}
+    if job["state"] == "running":
+        out["elapsed"] = round(time.time() - job["started"], 1)
+    return out
+
+
+def cancel_job(key):
+    job = _jobs.get(key)
+    if not job:
+        return {"ok": False, "error": "Unknown job."}
+    with _job_lock:
+        if key in _job_queue:
+            _job_queue.remove(key)
+        prev = job["state"]
+        job["state"] = "cancelled"
+    if prev == "running" and job.get("proc"):
+        job["proc"].terminate()
+    return {"ok": True}
 
 
 def _route(path, body):
     if path == "/api/analyze":
-        return compute(lambda a: a.analyze(body.get("type"), body.get("params") or {},
-                                           body.get("resolution_deg", 2), body.get("backend")))
+        res = compute(lambda a: a.analyze(body.get("type"), body.get("params") or {},
+                                          body.get("resolution_deg", 2), body.get("backend")))
+        if res.get("pending"):
+            job = submit_job(res["key"], res.pop("spec"))
+            res["state"] = job["state"]
+        return res
+    if path == "/api/job/cancel":
+        return cancel_job(body.get("key"))
     if path == "/api/sweep":
         return compute(lambda a: a.sweep(body.get("type"), body.get("params") or {},
                                          body.get("start_mhz"), body.get("stop_mhz"),
@@ -77,6 +169,10 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == "/api/presets":
             return self._send(200, compute(lambda a: a.presets_payload()))
+        if path == "/api/job":
+            from urllib.parse import parse_qs
+            q = parse_qs(self.path.split("?", 1)[1] if "?" in self.path else "")
+            return self._send(200, job_status((q.get("key") or [""])[0]))
         rel = "index.html" if path == "/" else path.lstrip("/")
         target = (WEB / rel).resolve()
         if WEB not in target.parents or not target.is_file():

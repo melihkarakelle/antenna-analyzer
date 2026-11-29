@@ -305,6 +305,31 @@ def pcb_preset(file_name, freq_mhz=868.0, pid=None, name=None, group="Imported P
             "schema": _PCB_SCHEMA}
 
 
+_FDTD_COMMON = [_FREQ, _f("eps_r", "Substrate εr", "", 1, 20, 0.05),
+                _f("h_mm", "Substrate thickness", "mm", 0.1, 10, 0.05),
+                _f("tan_d", "Loss tangent", "", 0, 0.1, 0.001),
+                _f("copper_um", "Copper thickness", "µm", 5, 200, 1),
+                {"key": "mesh", "label": "Mesh", "options": [{"value": "coarse", "label": "Coarse (fast preview)"},
+                                                             {"value": "normal", "label": "Normal"},
+                                                             {"value": "fine", "label": "Fine (slow)"}]},
+                _f("band_lo_mhz", "Band start", "MHz", 10, 30000, 10),
+                _f("band_hi_mhz", "Band stop", "MHz", 10, 30000, 10)]
+
+
+def fdtd_pcb_preset(file_name, freq_mhz=868.0, pid=None, name=None, group="Imported PCB"):
+    stem = Path(file_name).stem
+    return {"id": pid or "fdtd_" + "".join(c if c.isalnum() else "_" for c in stem.lower()),
+            "name": name or f"{stem.replace('_', ' ')} · full-wave", "group": group, "type": "fdtd_pcb",
+            "description": f"Full-wave FDTD of the whole board from {file_name}: every track, pad and via, "
+                           "FR4 substrate, SMA port at the board edge. First run takes several minutes "
+                           "(GPU, background); results are cached.",
+            "sweep": {"start_mhz": round(freq_mhz * 0.81), "stop_mhz": round(freq_mhz * 1.27), "points": 161},
+            "params": {"freq_mhz": freq_mhz, "eps_r": 4.4, "h_mm": 1.6, "tan_d": 0.02, "copper_um": 35,
+                       "mesh": "normal", "band_lo_mhz": round(freq_mhz * 0.81 / 10) * 10,
+                       "band_hi_mhz": round(freq_mhz * 1.27 / 10) * 10, "file": file_name},
+            "schema": _FDTD_COMMON}
+
+
 def _patch_params(freq_mhz, eps_r, h_mm, tan_d, nx, ny, spacing_mm):
     length, w = pm.design(freq_mhz * 1e6, eps_r, h_mm * 1e-3)
     off = pm.feed_offset_for(50.0, length, w, h_mm * 1e-3, eps_r, tan_d)
@@ -317,6 +342,21 @@ def _presets():
     return [
         pcb_preset("PCB_868mhz_2026-11-29.json", 868.0, "pcb_yagi3_868", "PCB Yagi 3-element · 868 MHz (yours)",
                    "Your designs"),
+        fdtd_pcb_preset("PCB_868mhz_2026-11-29.json", 868.0, "fdtd_yagi3_868",
+                        "PCB Yagi 868 MHz · full-wave (FDTD)", "Your designs"),
+        {"id": "fdtd_patch2x2", "name": "Patch 2×2 phased · full-wave (FDTD, FR4)", "group": "Your designs",
+         "type": "fdtd_patch2x2",
+         "description": "Full-wave FDTD of the 2×2 inset-fed array with the 180° phase-shifter feed, traced "
+                        "from the drawing, on 1.6 mm FR4 with a full ground plane. First run takes a few "
+                        "minutes (GPU, background); results are cached.",
+         "sweep": {"start_mhz": 3000, "stop_mhz": 6500, "points": 161},
+         "params": {"freq_mhz": 4300, "eps_r": 4.4, "h_mm": 1.6, "tan_d": 0.02, "copper_um": 35, "mesh": "normal",
+                    "band_lo_mhz": 3000, "band_hi_mhz": 6500, "w50_mm": 1.6, "w70_mm": 0.9,
+                    "inset_mm": 5.0, "slot_mm": 0.8},
+         "schema": _FDTD_COMMON + [_f("w50_mm", "50 Ω line width", "mm", 0.2, 10, 0.05),
+                                   _f("w70_mm", "70.7 Ω line width", "mm", 0.2, 10, 0.05),
+                                   _f("inset_mm", "Inset depth", "mm", 0, 8, 0.1),
+                                   _f("slot_mm", "Inset slot width", "mm", 0.2, 3, 0.05)]},
         {"id": "yagi3_868", "name": "Yagi 3-element · 868 MHz", "group": "Yagi", "type": "yagi",
          "description": "Reflector + driven + 1 director. Compact directional antenna for LoRa / ISM 868.",
          "sweep": {"start_mhz": 800, "stop_mhz": 940, "points": 41},
@@ -394,6 +434,7 @@ def _imported_presets():
                 continue
             f = easyeda.guess_freq_mhz(path.read_text(encoding="utf-8", errors="replace")) or 868.0
             out.append(pcb_preset(path.name, f))
+            out.append(fdtd_pcb_preset(path.name, f))
     return out
 
 
@@ -481,7 +522,24 @@ def _sigma(params):
     return MATERIALS.get(params.get("material", "ideal"))
 
 
+def analyze_fullwave(kind, params):
+    """Cached full-wave result, or a pending marker the server turns into a job."""
+    from . import fdtd_run as R
+    try:
+        spec = R.job_spec(kind, params)
+    except ValueError as exc:
+        raise UserError(str(exc))
+    freq = _num(params, "freq_mhz", 1, 1e6)
+    if R.cache_path(spec).is_file():
+        name = next((p["name"] for p in presets_payload()["presets"]
+                     if p["type"] == kind and p["params"].get("file") == params.get("file")), kind)
+        return R.payload(spec, freq, name)
+    return {"ok": True, "pending": True, "key": R.spec_key(spec), "spec": spec}
+
+
 def analyze(kind, params, resolution_deg=2.0, backend=None):
+    if str(kind).startswith("fdtd_"):
+        return analyze_fullwave(kind, params)
     t_start = time.perf_counter()
     res = float(resolution_deg)
     if res not in (5, 3, 2, 1, 0.5):
