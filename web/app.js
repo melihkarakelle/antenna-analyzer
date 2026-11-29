@@ -349,7 +349,9 @@ function drawColorbar() {
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, 60, 240);
   if (!state.result) return;
-  const range = state.scale === 'lin' ? 40 : +state.scale, peak = state.result.peak;
+  const currentsMode = !!(state.result.currents && state.opts.showCurrents && !state.opts.showPattern);
+  const range = currentsMode ? 30 : (state.scale === 'lin' ? 40 : +state.scale);
+  const peak = currentsMode ? 0 : state.result.peak;
   const x = 44, y0 = 16, h = 208;
   for (let i = 0; i < h; i++) { ctx.fillStyle = cmapCss(1 - i / (h - 1)); ctx.fillRect(x, y0 + i, 10, 1.5); }
   ctx.fillStyle = css('--muted');
@@ -358,7 +360,7 @@ function drawColorbar() {
   ctx.textBaseline = 'middle';
   for (let d = 0; d <= range; d += 10) ctx.fillText(fmt(peak - d, 1), x - 5, y0 + (d / range) * (h - 1));
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText('dBi', x + 10, 10);
+  ctx.fillText(currentsMode ? '|J|' : 'dBi', x + 10, 10);
 }
 function onHover(ev) {
   const hv = $('hover');
@@ -753,6 +755,25 @@ async function analyze() {
       $('sweepInfo').textContent = r.sweep.note || '';
     }
     if (state.sweep) drawSweep();
+    if (!document.body.dataset.ready) {
+      applyUrlView();
+      document.body.dataset.ready = '1';
+      if (URLP.get('static') === '1') {            // headless screenshots: draw once, stop the loop
+        setTimeout(() => {
+          view.controls.update();
+          updateCurrents();
+          drawCuts(); if (state.sweep) drawSweep();
+          view.renderer.setAnimationLoop(null);
+          resizeScene();
+          view.renderer.render(view.scene, view.camera);
+          const img = new Image();                 // headless capture does not composite WebGL
+          img.src = $('gl').toDataURL('image/png');
+          img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+          $('viewport').insertBefore(img, $('hover'));
+          document.body.dataset.shot = String(img.src.length);
+        }, 300);
+      }
+    }
   } catch (e) {
     if (id === state.reqId) { banner(e.message); $('status').textContent = 'Error'; }
   } finally {
@@ -999,6 +1020,7 @@ function bindUi() {
       state.opts[cb.dataset.opt] = cb.checked;
       if (cb.dataset.opt === 'currentColor' && state.result) buildAntenna();
       if (cb.dataset.opt === 'showCurrents' || cb.dataset.opt === 'animateFlow') updateCurrents();
+      if (['showCurrents', 'showPattern'].includes(cb.dataset.opt)) drawColorbar();
       applyViewOptions(); save();
     });
   });
@@ -1043,8 +1065,30 @@ function bindUi() {
   });
 }
 
+// URL parameters (shareable views, README screenshots):
+// ?preset=<id>&view=iso|top|side|front&pattern=0|1&currents=0|1&anim=0|1&model=<0.1..2.5>
+//  &opacity=<0.15..1>&scale=20|30|40|lin&tab=cuts|sweep|speed|data&theme=dark|light&res=<deg>
+const URLP = new URLSearchParams(location.search);
+function applyUrlParams() {
+  const b = (k) => URLP.get(k) === '1';
+  if (URLP.has('preset')) state.presetId = URLP.get('preset');
+  if (URLP.has('pattern')) state.opts.showPattern = b('pattern');
+  if (URLP.has('currents')) state.opts.showCurrents = b('currents');
+  if (URLP.has('anim')) state.opts.animateFlow = b('anim');
+  if (URLP.has('model')) state.modelScale = +URLP.get('model');
+  if (URLP.has('opacity')) state.opacity = +URLP.get('opacity');
+  if (URLP.has('scale')) state.scale = URLP.get('scale');
+  if (URLP.has('res')) state.res = URLP.get('res');
+  if (URLP.has('theme')) state.theme = URLP.get('theme');
+}
+function applyUrlView() {
+  if (URLP.has('view')) document.querySelector(`#viewSeg [data-view="${URLP.get('view')}"]`)?.click();
+  if (URLP.has('tab')) document.querySelector(`#tabNav [data-tab="${URLP.get('tab')}"]`)?.click();
+}
+
 async function main() {
   load();
+  applyUrlParams();
   document.documentElement.dataset.theme = state.theme;
   initScene();
   buildStatic();

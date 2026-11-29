@@ -1,103 +1,251 @@
+<div align="center">
+
 # Antenna Analyzer
 
-Local tool that solves, visualises and analyses 3D antenna radiation patterns.
-Python core (own thin-wire Method of Moments solver + analytic patch model),
-web UI (three.js, no build step).
+**Design, simulate and understand antennas on your Mac, from quick wire models to full-wave simulation of the whole PCB.**
 
-## Run
+![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
+![Apple GPU](https://img.shields.io/badge/GPU-Apple%20Metal%20(MLX)-000000?logo=apple&logoColor=white)
+![three.js](https://img.shields.io/badge/UI-three.js-049EF4?logo=threedotjs&logoColor=white)
+![No build step](https://img.shields.io/badge/web-no%20build%20step-2b9a55)
+
+<img src="docs/images/hero.png" alt="Full-wave simulation of a 2×2 patch array: 3D radiation pattern over the board with surface currents" width="100%">
+
+</div>
+
+Antenna Analyzer runs as a local web app with a Python core. It offers three solvers of
+increasing fidelity:
+
+| | Solver | Typical run | Use it for |
+|---|---|---|---|
+| **Wire MoM** | Own thin-wire Method of Moments (EFIE, Galerkin, triangle basis) | milliseconds | Dipoles, Yagis, helices, any wire structure |
+| **Patch model** | Analytic cavity / transmission-line model + array factor | milliseconds | Quick patch and patch-array sizing |
+| **Full-wave FDTD** | 3D Yee FDTD written as custom Metal kernels on the Apple GPU | minutes, cached | The real board: every track, pad and via, FR4, the connector |
+
+Every result comes with:
+- a 3D pattern you can rotate;
+- gain, directivity, efficiency, beamwidths, front-to-back, side lobes, polarization and axial ratio;
+- input impedance, SWR and return loss;
+- polar cuts, a frequency sweep with a Smith chart, and CSV/JSON export.
+
+---
+
+## Highlights
+
+- **Simulate the PCB you actually drew.** Import an EasyEDA design and the full-wave
+  solver models it as built:
+  - every copper primitive on its real layer, the board outline with cut-outs, the vias;
+  - 1.6 mm FR4 with its loss tangent and 35 µm copper;
+  - the edge SMA as the port.
+- **See where the current flows.** Surface-current density on every copper layer: a heat
+  map, plus animated arrows showing the instantaneous flow.
+- **Fast on a laptop.**
+  - The far-field sums run on the GPU through MLX (~16× faster than numpy).
+  - The FDTD time stepping is two hand-written Metal kernels (~1 Gcell/s).
+- **Polite with your machine.** Full-wave runs execute in a separate low-priority process, one
+  at a time. GPU memory is capped and the GPU duty cycle is limited, so the desktop stays
+  responsive. Results are cached and reopen instantly.
+- **Checked, not just pretty.** Each solver was validated against known results and against
+  the other solvers (see [Validation](#validation)).
+
+---
+
+## Case study 1 · 3-element PCB Yagi for 868 MHz
+
+An EasyEDA board: reflector, driven element with a gamma match, director, and a bottom-side
+"boom" strip. It is fed by an edge SMA through a microstrip line.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/currents_yagi.png" alt="Surface current on the PCB Yagi"></td>
+<td width="50%"><img src="docs/images/pattern_yagi_fdtd.png" alt="3D pattern of the PCB Yagi"></td>
+</tr>
+<tr>
+<td align="center"><sub>Surface current at 873 MHz: strongest on the driven element and gamma arm</sub></td>
+<td align="center"><sub>Full-wave pattern: end-fire beam, 6.5 dBi realized gain</sub></td>
+</tr>
+</table>
+
+<img src="docs/images/yagi_results.png" alt="SWR, gain and front-to-back ratio of the PCB Yagi versus frequency" width="100%">
+
+| Full-wave result (FR4 εr 4.4, tan δ 0.02, 1.6 mm) | |
+|---|---|
+| SWR < 2 at the SMA | **846 – 902 MHz** (best 1.08 at 887 MHz) |
+| At 873 MHz | SWR 1.49 · 6.5 dBi realized gain · 7.0 dBi directivity · 90 % efficiency |
+| Front-to-back | 10 dB at 873 MHz, 15.6 dB at 820 MHz |
+| Simulation | 9.0 M cells, 54 000 steps, 16 min on an M4 (once, then cached) |
+
+The faster wire model (MoM with quasi-static FR4 loading, dashed line) predicts the
+same shape about 4 % lower in frequency. The full-wave run is the reference.
+
+---
+
+## Case study 2 · 2×2 patch array with a 180° phase shifter
+
+The original drawing, simulated on 1.6 mm FR4, and a redesign of the same topology made for FR4
+at 5.8 GHz:
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/currents_patch_drawn.png" alt="Surface currents, original dimensions on FR4"></td>
+<td width="50%"><img src="docs/images/currents_patch_fr4.png" alt="Surface currents, FR4 redesign"></td>
+</tr>
+<tr>
+<td align="center"><sub><b>As drawn</b>: line widths made for a thin Rogers substrate; on FR4 the feed is mismatched and the beam tilts 34°</sub></td>
+<td align="center"><sub><b>Redesigned for FR4</b>: new patch size, inset, 50 / 70.7 Ω widths and line lengths</sub></td>
+</tr>
+</table>
+
+<img src="docs/images/patch_results.png" alt="SWR and realized gain: original versus FR4 redesign" width="100%">
+
+| | As drawn, on FR4 | FR4 redesign |
+|---|---|---|
+| Realized gain | 3.1 dBi (4.28 GHz) | **8.0 dBi** (5.8 GHz) |
+| Beam direction | θ = 34° | **θ = 6°** (broadside) |
+| SWR < 2 | scattered, masked by loss | **5.44 – 6.02 GHz** |
+| Front-to-back · side lobe | 19 dB · −14 dB | 20.5 dB · −16.7 dB |
+| Efficiency | 30 % | 48 % (FR4 at 5.8 GHz) |
+
+How the redesign was made (`core/patch_design.py`):
+- Microstrip widths: Hammerstad–Jensen synthesis, cross-checked with the built-in 2D field solver.
+- Line lengths: Kirschning–Jansen dispersion at 5.8 GHz.
+- Patch length (11.80 mm) and inset depth (2.80 mm): tuned with a series of single-patch FDTD runs, reaching SWR 1.06 at 5.80 GHz.
+
+---
+
+## More views
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/ui_wire_mom.png" alt="Wire MoM: 5-element Yagi"></td>
+<td width="50%"><img src="docs/images/ui_sweep.png" alt="Frequency sweep with Smith chart"></td>
+</tr>
+<tr>
+<td align="center"><sub>Wire MoM: 5-element Yagi, solved in ~40 ms</sub></td>
+<td align="center"><sub>Frequency sweep: SWR, R/X, gain, F/B and Smith chart</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/ui_light_helix.png" alt="Axial-mode helix, light theme"></td>
+<td width="50%" valign="top">
+
+**Built-in examples**
+
+- PCB Yagi 868 MHz (wire model and full-wave)
+- 2×2 phased patch array: as drawn, and FR4 redesign (full-wave)
+- Yagi 3 and 5 elements, 868 MHz
+- Patch single and 2×2, 2.4 GHz
+- 2×2 patch with 180° phase shifter, 5.97 GHz
+- Right-hand axial-mode helix, 135 MHz (RHCP)
+- Half-wave dipoles, 433 MHz and 5.8 GHz
+
+Light and dark themes; every view can be opened by URL (see below).
+
+</td>
+</tr>
+</table>
+
+---
+
+## Quick start
 
 ```sh
-python3 -m venv --system-site-packages .venv   # once
-.venv/bin/pip install numpy mlx                # mlx optional (Apple GPU)
-./run.sh                                       # → http://127.0.0.1:8812/
+git clone https://github.com/melihkarakelle/antenna-analyzer.git
+cd antenna-analyzer
+python3 -m venv --system-site-packages .venv
+.venv/bin/pip install numpy mlx matplotlib   # mlx: Apple GPU (required for full-wave)
+./run.sh                                      # → http://127.0.0.1:8812/
 ```
 
-Only numpy is required. With `mlx` installed the far-field sum runs on the
-Apple GPU (about 16× faster than numpy at 1° resolution); otherwise numpy is used.
+Only `numpy` is needed for the wire and patch models; without `mlx` they fall back to the CPU.
+Full-wave FDTD needs an Apple-silicon Mac with `mlx`.
 
-## What it does
+### Importing your own board
 
-- 3D pattern (total / θ / φ / RHCP / LHCP), antenna model with current colouring
-- Gain, directivity, efficiency, HPBW, front-to-back, side lobe, polarization,
-  axial ratio, input impedance, SWR, return loss
-- Polar cuts, frequency sweep (SWR, R/X, gain, Smith chart), CSV / JSON export
-- Examples: Yagi 3 and 5 element 868 MHz, patch single and 2×2 at 2.4 GHz,
-  2×2 patch array with 180° phase shifter at 5.97 GHz, right-hand helix 135 MHz,
-  dipoles 433 MHz and 5.8 GHz
-- **EasyEDA PCB import** ("Import EasyEDA PCB…"): printed wire-type antennas
-  from an EasyEDA Standard JSON export; stored in `designs/`. Your 868 MHz
-  PCB Yagi is included as a preset.
+1. In EasyEDA Standard: **Document → Export → EasyEDA Source** (`.json`).
+2. In the app: **Import EasyEDA PCB…**. You get two presets: a fast wire model and a full-wave one.
+3. The connector is found automatically: the footprint with one single-layer signal pad and multi-layer ground pads.
 
-## Layout
+### Shareable views
+
+Any view can be opened directly, e.g.
+`http://127.0.0.1:8812/?preset=fdtd_patch_fr4&view=top&pattern=0&currents=1&model=1.8`
+
+| Parameter | Values |
+|---|---|
+| `preset` | preset id (see `/api/presets`) |
+| `view` | `iso`, `top`, `side`, `front` |
+| `pattern` / `currents` / `anim` | `0` or `1` |
+| `model`, `opacity` | model size (0.1–2.5), pattern opacity (0.15–1) |
+| `tab`, `theme`, `scale` | `cuts`/`sweep`/`speed`/`data`, `dark`/`light`, `20`/`30`/`40`/`lin` |
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    UI["Web UI<br/>three.js · canvas charts"] -- JSON API --> S["server.py<br/>stdlib HTTP"]
+    S --> M["Wire MoM<br/>core/mom.py"]
+    S --> P["Patch model<br/>core/patch.py"]
+    S -- job queue --> J["FDTD job process<br/>low priority"]
+    J --> F["Yee FDTD<br/>Metal kernels · CPML"]
+    M --> FF["Far field<br/>MLX GPU sum"]
+    F --> NF["Near-to-far transform<br/>surface currents · losses"]
+    E["EasyEDA .json"] --> I["core/easyeda.py<br/>core/fdtd_boards.py"] --> M & J
+```
+
+**Wire MoM** (`core/mom.py`)
+- Mixed-potential EFIE with triangle basis functions and Galerkin testing.
+- Wires join anywhere: nodes merged into a graph.
+- Infinite ground plane by image theory; skin-effect loss.
+- **Printed strips**: thin wires of radius w/4. The substrate enters as the change of each strip's inverse capacitance (2D finite-difference solve, `core/quasistatic.py`), applied to smoothed charge, like insulated wires in NEC-4. Close parallel strips are coupled.
+
+**Full-wave FDTD** (`core/fdtd.py`, `core/fdtd_scene.py`)
+- **Grid and solver**: graded Yee grid, CFS-CPML boundaries, per-edge material table (air, FR4, interfaces, copper, port).
+- **Ports**: resistive voltage source; edge SMA between pads, or a coaxial probe through the board.
+- **One broadband run** gives the impedance over the whole band.
+- **At 13 frequencies**:
+  - near-to-far transform on a closed box → pattern and radiated power;
+  - surface currents J = n × (H⁺ − H⁻) on every copper layer;
+  - copper loss from the skin resistance;
+  - dielectric loss from the power balance.
+
+### Project layout
 
 | Path | Content |
 |---|---|
-| `core/mom.py` | Thin-wire MoM (mixed-potential EFIE, triangle basis, Galerkin, image-theory ground) |
-| `core/patch.py` | Microstrip patch: cavity / transmission-line model, grounded-slab far field |
-| `core/post.py` | Directivity, beamwidths, F/B, side lobes, polarization |
-| `core/easyeda.py` | EasyEDA Standard JSON → strip network, connector feed, microstrip feed line |
-| `core/quasistatic.py` | 2D finite-difference cross-section solver: substrate loading of strips, microstrip Z0 / εeff |
-| `core/backend.py` | Far-field summation: numpy or MLX (GPU) |
-| `core/antennas.py` | Geometry builders, presets, `analyze` / `sweep` / `benchmark` |
-| `server.py` | Standard-library HTTP server, JSON API (see `API.md`) |
-| `web/` | UI; three.js r170 vendored in `web/vendor/` (MIT) |
+| `core/mom.py` | Thin-wire MoM with junctions, ground images, dielectric loading |
+| `core/quasistatic.py` | 2D cross-section solver: strip loading, microstrip Z0 / εeff |
+| `core/patch.py`, `core/patch_design.py` | Analytic patch model; phased-array design for any substrate |
+| `core/easyeda.py` | EasyEDA → strip network, connector feed, microstrip feed line |
+| `core/fdtd.py` | GPU FDTD (Metal kernels via `mx.fast.metal_kernel`), resource limits |
+| `core/fdtd_scene.py`, `core/fdtd_boards.py` | Board rasterisation, post-processing; board builders |
+| `core/fdtd_run.py`, `core/fdtd_job.py` | Job spec, cache, API payload; job process |
+| `core/antennas.py` | Presets, builders, `analyze` / `sweep` / `benchmark` |
+| `server.py`, `API.md` | HTTP server, job queue; API contract |
+| `web/` | UI (three.js r170 vendored, MIT) |
+| `designs/` | Imported EasyEDA boards |
 
-To add an antenna type: write a builder in `core/antennas.py` (returns wires +
-feeds, or a patch description), register it in `BUILDERS`, add a preset with a
-parameter schema.
+---
 
-## Printed (PCB) antennas
+## Validation
 
-- Copper tracks, arcs and strip-shaped copper areas on top/bottom become thin
-  wires (radius = width/4), flattened into one plane; touching strips and vias
-  form junctions.
-- Substrate: each strip gets the change of its per-unit-length inverse
-  capacitance caused by the slab (2D quasi-static solve), added to the MoM
-  scalar-potential term like NEC-4's insulated wire; close parallel strips also
-  get their mutual term. The correction is applied to charge smoothed over a few
-  mm, so it acts on the antenna-scale charge only. Loss tangent gives dielectric
-  loss.
-- Feed: the connector's single-layer pad is the signal. Its trace, while it runs
-  over copper on the other layer, is a microstrip line (Z0, εeff from the 2D
-  solver) and is not part of the radiating model; the port is where it leaves
-  that copper. Impedance/SWR are given at the connector.
-- Not modelled: the coax cable (assumed choked), dielectric between different
-  strips except close parallel pairs, finite-board edge effects on the slab.
+| Check | Result |
+|---|---|
+| Half-wave dipole, wire MoM | 2.13 dBi, ≈ 72 Ω; radiated = input power within 0.5 % |
+| Strip dipole: FDTD vs wire MoM | Directivity 2.13 vs 2.13 dBi; resonance within ≈ 5 % |
+| FDTD power balance (lossless) | Near-to-far radiated / port power = 1.00 (Poynting cross-check 0.99) |
+| 2D solver vs textbook | 50 Ω microstrip on 1.6 mm FR4: 3.0 mm → 50.1 Ω, εeff 3.34 |
+| Printed dipole on FR4, 868 MHz | Resonant length 129 mm; matches the driven element of the PCB Yagi |
 
-## Full-wave board analysis (FDTD)
-
-Presets marked "full-wave (FDTD)" simulate the whole board directly from its
-layout: every track, arc, copper area, pad and via on its real layer, the FR4
-substrate (εr, tan δ, thickness, board outline with cut-outs), copper of the
-given thickness and the real port (edge SMA between signal and ground pads, or
-a coaxial probe through the board).
-
-- `core/fdtd.py`: Yee FDTD on a graded grid as two custom Metal kernels (MLX),
-  CPML boundaries, resistive voltage-source port, running DFTs.
-- `core/fdtd_scene.py`: rasterisation, port impedance from one broadband run,
-  near-to-far transform on a closed box, surface currents
-  J = n × (H⁺ − H⁻) on every copper layer, copper loss from the skin resistance.
-- `core/fdtd_boards.py`: EasyEDA board → FDTD board; the 2×2 phased patch array
-  traced from its drawing.
-- Runs go to a separate low-priority process (`core/fdtd_job.py`), one at a
-  time, with a GPU memory limit (3 GB) and ~60 % GPU duty cycle so the desktop
-  stays responsive; results are cached in `cache/fdtd/`.
-- Checked against the MoM solver on a strip dipole: same directivity
-  (2.13 dBi), radiated/accepted power 1.00, resonance within ~5 %.
-- `core/patch_design.py`: the 2×2 phased array redesigned for any substrate
-  (Hammerstad-Jensen microstrip synthesis, Kirschning-Jansen dispersion);
-  preset "FR4 redesign 5.8 GHz" uses patch length 11.80 mm and inset 2.80 mm
-  tuned with single-patch FDTD runs (SWR 1.06 at 5.80 GHz).
-- The UI shows the surface current on the copper (magnitude, and animated
-  instantaneous flow with arrows).
+Not yet compared with measurements (VNA) or a commercial solver.
 
 ## Model limits
 
-- Wires: thin-wire approximation, segments should be shorter than λ/10 and
-  longer than about twice the wire radius; no multi-wire junctions; booms and
-  mounts are not modelled.
-- Ground plane is infinite and perfectly conducting (helix, patch).
-- Patch: analytic model, no mutual coupling in arrays, no finite-ground effects.
-- Checks done: half-wave dipole gives 2.13 dBi and about 72 Ω; radiated power
-  equals input power within 0.5 % on the wire models. Not compared against NEC
-  or measurements.
+- FDTD copper is an infinitely thin perfect conductor; the 35 µm thickness enters only the loss, which is valid since the skin depth is ≈ 1–2 µm.
+- Not modelled: the connector body and coax cable (cable assumed choked), surface roughness.
+- FR4 loss is set for the band centre; εr of real FR4 varies (4.2–4.6), which shifts resonances by a few %.
+- Wire MoM: thin-wire approximation (segments λ/10 … 2× radius); booms and mounts are not modelled.
+- Patch model (analytic presets): no mutual coupling, infinite ground.
+
+<sub>three.js © its authors (MIT), vendored in `web/vendor/`. Images in `docs/images/` are screenshots and plots produced by this tool.</sub>
