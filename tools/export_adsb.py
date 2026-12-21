@@ -13,6 +13,7 @@ from core.fdtd_run import ADSB_DEFAULTS, COLLINEAR_DEFAULTS  # noqa: E402
 
 def main(dst, params):
     collinear = int(params.get("n_up", 0)) > 0
+    label = params.pop("label", "ADS-B 1090 MHz")
     p = {**ADSB_DEFAULTS, **(COLLINEAR_DEFAULTS if collinear else {}), **params}
     g = FB.adsb_collinear_geometry(**p) if collinear else FB.adsb_dipole_geometry(**p)
     s = FB.SMA_EDGE
@@ -32,9 +33,9 @@ def main(dst, params):
         "vias": L(g["vias"]),
         "sig_pad_centre": [0.0, 2.1], "gnd_pad_centre_y": (s["pad_y0"] + s["gnd_y1"]) / 2,
         "texts": [
-            ["ADS-B 1090 MHz" + (f" collinear x{1 + int(p['n_up'])}" if collinear else ""), 0.0,
+            [label + (f" collinear x{1 + int(p['n_up'])}" if collinear else ""), 0.0,
              y_arm + p["L_arm"] / 2, "F_SilkS", 1.5, 90.0],
-            ["BMK  dipole  FR4 1.6", 0.0, p["L_gnd"] / 2 + 6, "B_SilkS", 1.2, 90.0],
+            ["BMK  " + ("collinear" if collinear else "dipole") + "  FR4 1.6", 0.0, p["L_gnd"] / 2 + 6, "B_SilkS", 1.2, 90.0],
         ],
     }
     Path(dst).write_text(json.dumps(out, indent=1))

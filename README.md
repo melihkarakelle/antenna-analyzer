@@ -145,6 +145,10 @@ Lesson from tuning it: the meander phase depends on the mesh. On a 0.6 mm mesh 9
 the beam on the horizon; the 0.4 mm check showed the beam 22° down with that design. Tune
 phase-critical structures on the final mesh.
 
+**868 MHz version** (preset `fdtd_dipole_868`, 28 × 136 mm, for LoRa / MeshCore nodes): the same
+layout scaled and re-tuned: SWR 1.06 at 868 MHz (≤ 1.07 over 863–870), SWR < 2 from 798 to
+1056 MHz, 2.0 dBi, 95 % efficiency; FR4 εr 4.2 … 4.7 gives SWR 1.05 … 1.10.
+
 `tools/make_adsb_board.sh <dir> '<params>'` writes the KiCad board (same geometry as the
 simulation, KiCad's edge-SMA footprint), runs DRC and packs the JLCPCB gerber zip
 (`NAME=...` sets the file names; `n_up > 0` in the params builds the collinear).
@@ -172,6 +176,7 @@ simulation, KiCad's edge-SMA footprint), runs DRC and packs the JLCPCB gerber zi
 - 2×2 phased patch array: as drawn, and FR4 redesign (full-wave)
 - ADS-B 1090 MHz printed dipole with edge SMA (full-wave, ready-to-order board)
 - ADS-B 1090 MHz printed collinear ×3, 5.4 dBi (full-wave, ready-to-order board)
+- 868 MHz printed dipole with edge SMA for LoRa / MeshCore (full-wave, ready-to-order board)
 - Yagi 3 and 5 elements, 868 MHz
 - Patch single and 2×2, 2.4 GHz
 - 2×2 patch with 180° phase shifter, 5.97 GHz
