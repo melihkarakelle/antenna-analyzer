@@ -29,7 +29,9 @@ VERSION = 3
 
 MESH = {"coarse": 1.5, "normal": 1.0, "fine": 0.75}
 ADSB_DEFAULTS = {"L_gnd": 52.0, "L_arm": 50.0, "W_gnd": 22.0, "W_arm": 10.0, "gap": 2.0, "w50": 3.0,
-                 "taper": 0.0, "sec_w": 0.0, "sec_y": 9.0, "sec_l": 0.0}
+                 "taper": 0.0, "sec_w": 0.0, "sec_y": 9.0, "sec_l": 0.0, "corner_r": 8.0, "pad_y": 0.0, "pad_w": 0.0, "pad_l": 0.0}
+COLLINEAR_DEFAULTS = {"n_up": 2, "L_e": 105.0, "W_e": 8.0, "m_w": 18.0, "m_n": 4, "m_pitch": 2.4,
+                      "m_tw": 0.8, "m_lead": 1.5}
 
 
 # ----------------------------------------------------------------- job spec
@@ -67,6 +69,12 @@ def job_spec(kind, params):
         spec["inset_mm"] = float(p.get("inset_mm", 2.8))
         spec["slot_mm"] = float(p.get("slot_mm", 1.0))
         spec["pitch_lambda"] = float(p.get("pitch_lambda", 0.55))
+    elif kind == "fdtd_adsb_collinear":
+        spec["band"] = [float(p.get("band_lo_mhz", 850)), float(p.get("band_hi_mhz", 1350))]
+        spec["cell_mm"] = 0.4
+        spec["f0_mhz"] = float(p.get("f0_mhz", 1090))
+        for k, v in {**ADSB_DEFAULTS, **COLLINEAR_DEFAULTS}.items():
+            spec[k] = float(p.get(k, v))
     elif kind == "fdtd_adsb":
         spec["band"] = [float(p.get("band_lo_mhz", 850)), float(p.get("band_hi_mhz", 1350))]
         spec["cell_mm"] = 0.4
@@ -95,6 +103,9 @@ def make_board(spec):
     if spec["kind"] == "fdtd_pcb":
         text = (DESIGNS / spec["file"]).read_text(encoding="utf-8")
         return FB.board_from_easyeda(text, eps, tan_d, h, t)
+    if spec["kind"] == "fdtd_adsb_collinear":
+        keys = {**ADSB_DEFAULTS, **COLLINEAR_DEFAULTS}
+        return FB.board_adsb_collinear(eps, tan_d, h, t, **{k: spec[k] for k in keys})
     if spec["kind"] == "fdtd_adsb":
         return FB.board_adsb_dipole(eps, tan_d, h, t, **{k: spec[k] for k in ADSB_DEFAULTS})
     if spec["kind"] == "fdtd_patch_fr4":

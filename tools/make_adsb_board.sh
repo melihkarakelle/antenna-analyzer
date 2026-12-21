@@ -6,7 +6,7 @@ OUT=${1:?out dir}; PARAMS=${2:-'{}'}
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 KPY=/Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3
 KCLI=/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli
-NAME=ADSB_1090_Dipole
+NAME=${NAME:-ADSB_1090_Dipole}
 PROD="$OUT/production"
 mkdir -p "$PROD/gerber"
 "$HERE/.venv/bin/python" "$HERE/tools/export_adsb.py" "$OUT/$NAME.geometry.json" "$PARAMS"

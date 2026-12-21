@@ -6,6 +6,7 @@ Runs with KiCad's own Python (pcbnew):
 The geometry JSON comes from tools/export_adsb.py (same shapes as the FDTD model).
 """
 import json
+import math
 import os
 import sys
 
@@ -35,13 +36,34 @@ def main(src, dst):
         board.Add(n)
         nets[name] = n
 
-    # board outline
+    # board outline: plain rect, or square bottom + real arcs at the rounded top corners
     ox = [p[0] for p in g["outline"]]; oy = [p[1] for p in g["outline"]]
-    edge = pcbnew.PCB_SHAPE(board)
-    edge.SetShape(pcbnew.SHAPE_T_RECT)
-    edge.SetStart(P(min(ox), max(oy))); edge.SetEnd(P(max(ox), min(oy)))
-    edge.SetLayer(pcbnew.Edge_Cuts); edge.SetWidth(pcbnew.FromMM(0.1))
-    board.Add(edge)
+    x0, x1, y0, y1 = min(ox), max(ox), min(oy), max(oy)
+
+    def edge_shape(shape):
+        e = pcbnew.PCB_SHAPE(board)
+        e.SetShape(shape)
+        e.SetLayer(pcbnew.Edge_Cuts); e.SetWidth(pcbnew.FromMM(0.1))
+        return e
+
+    corners = g.get("corners") or []
+    if corners:
+        r = float(corners[0]["r"])
+        for a, b in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1 - r)),
+                     ((x1 - r, y1), (x0 + r, y1)), ((x0, y1 - r), (x0, y0))):
+            e = edge_shape(pcbnew.SHAPE_T_SEGMENT)
+            e.SetStart(P(*a)); e.SetEnd(P(*b))
+            board.Add(e)
+        for c in corners:
+            cx, cy = c["c"]; rr = float(c["r"])
+            pt = lambda deg: (cx + rr * math.cos(math.radians(deg)), cy + rr * math.sin(math.radians(deg)))
+            e = edge_shape(pcbnew.SHAPE_T_ARC)
+            e.SetArcGeometry(P(*pt(c["a0"])), P(*pt((c["a0"] + c["a1"]) / 2)), P(*pt(c["a1"])))
+            board.Add(e)
+    else:
+        edge = edge_shape(pcbnew.SHAPE_T_RECT)
+        edge.SetStart(P(x0, y1)); edge.SetEnd(P(x1, y0))
+        board.Add(edge)
 
     def zone(poly, layer, net, name, prio=0):
         z = pcbnew.ZONE(board)
@@ -87,7 +109,7 @@ def main(src, dst):
     # edge SMA: anchor = centre pin pad centre, board edge 2.1 mm from it
     fp = pcbnew.FootprintLoad(FP_LIB, FP_NAME)
     fp.SetReference("J1")
-    fp.SetValue("SMA edge 50R")
+    fp.SetValue("SMA male (plug) edge 1.6mm 50R")
     board.Add(fp)
     want = g["sig_pad_centre"]
     for ang in (90.0, -90.0, 270.0):

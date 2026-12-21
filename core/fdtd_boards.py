@@ -200,7 +200,8 @@ TAB_Y1 = 7.0          # top end of the SMA ground tabs (mm); keep >= 2 mm below 
 
 
 def adsb_dipole_geometry(L_gnd=52.0, L_arm=50.0, W_gnd=22.0, W_arm=10.0, gap=2.0, w50=3.0,
-                         sec_w=0.0, sec_y=9.0, sec_l=0.0, margin=1.0, taper=0.0, edge=0.3):
+                         sec_w=0.0, sec_y=9.0, sec_l=0.0, margin=1.0, taper=0.0, edge=0.3,
+                         corner_r=8.0, pad_y=0.0, pad_w=0.0, pad_l=0.0):
     """Printed vertical dipole fed from an edge SMA at the bottom edge (y = 0).
 
     Bottom layer: ground arm, W_gnd x L_gnd (also the microstrip ground).
@@ -209,7 +210,9 @@ def adsb_dipole_geometry(L_gnd=52.0, L_arm=50.0, W_gnd=22.0, W_arm=10.0, gap=2.0
     it crosses `gap` and becomes the upper arm (W_arm x L_arm, optional
     triangular `taper` from the line into the arm). The SMA ground pads are
     extended past the connector and stitched to the bottom ground with vias.
-    All dimensions in mm, copper kept `edge` mm from the board edge.
+    All dimensions in mm, copper kept `edge` mm from the board edge. The two
+    top corners (far from the SMA) are rounded with radius `corner_r`, clamped
+    so the arc stays >= 0.5 mm from the upper-arm copper corner.
     """
     s = SMA_EDGE
     bw = max(W_gnd, W_arm) + 2 * margin
@@ -223,6 +226,8 @@ def adsb_dipole_geometry(L_gnd=52.0, L_arm=50.0, W_gnd=22.0, W_arm=10.0, gap=2.0
     rf_polys = []
     if sec_w > 0 and sec_l > 0:
         rf_polys.append(rect(-sec_w / 2, sec_y, sec_w / 2, sec_y + sec_l))
+    if pad_w > 0 and pad_l > 0:        # shunt capacitive pads on both sides of the line (centre at pad_y)
+        rf_polys.append(rect(-w50 / 2 - pad_l, pad_y - pad_w / 2, w50 / 2 + pad_l, pad_y + pad_w / 2))
     if taper > 0:
         arm = np.array([[-w50 / 2, y_arm], [w50 / 2, y_arm], [W_arm / 2, y_arm + taper],
                         [W_arm / 2, y_arm + L_arm], [-W_arm / 2, y_arm + L_arm], [-W_arm / 2, y_arm + taper]])
@@ -243,8 +248,31 @@ def adsb_dipole_geometry(L_gnd=52.0, L_arm=50.0, W_gnd=22.0, W_arm=10.0, gap=2.0
                 vias.append((vx, vy))
         vias.append((sx * (s["gnd_dx"] + 1.8), 2.4))
     top_polys = [arm] + rf_polys + gnd_tabs + gnd_pads
-    outline = rect(-bw / 2, 0.0, bw / 2, by1)
-    return {"outline": outline, "bottom": bottom, "top_lines": top_lines, "top_polys": top_polys,
+    # outline: square bottom corners, rounded top corners (bare FR4 only)
+    r = min(max(float(corner_r), 0.0), bw / 2)
+    ax, ay = W_arm / 2, y_arm + L_arm                    # upper-arm copper corner (x > 0 side)
+
+    def _too_close(rr):
+        cx, cy = bw / 2 - rr, by1 - rr
+        return ax > cx and ay > cy and rr - np.hypot(ax - cx, ay - cy) < 0.5
+
+    while r > 0 and _too_close(r):
+        r = max(r - 0.05, 0.0)
+    corners = []
+    if r > 1e-6:
+        n_seg = 12
+        th = np.linspace(0.0, np.pi / 2, n_seg + 1)
+        cr = (bw / 2 - r, by1 - r)
+        cl = (-bw / 2 + r, by1 - r)
+        right = np.column_stack([cr[0] + r * np.cos(th), cr[1] + r * np.sin(th)])
+        left = np.column_stack([cl[0] + r * np.cos(np.pi / 2 + th), cl[1] + r * np.sin(np.pi / 2 + th)])
+        outline = np.vstack([[[-bw / 2, 0.0], [bw / 2, 0.0]], right, left])
+        corners = [{"c": list(cr), "r": r, "a0": 0.0, "a1": 90.0},
+                   {"c": list(cl), "r": r, "a0": 90.0, "a1": 180.0}]
+    else:
+        outline = rect(-bw / 2, 0.0, bw / 2, by1)
+    return {"outline": outline, "corners": corners, "corner_r": r,
+            "bottom": bottom, "top_lines": top_lines, "top_polys": top_polys,
             "arm": arm, "rf_polys": rf_polys, "top_gnd": gnd_tabs,
             "vias": vias, "board_mm": (bw, by1), "sig_pad": rect(-s["sig_w"] / 2, s["pad_y0"],
                                                                   s["sig_w"] / 2, s["sig_y1"])}
@@ -266,6 +294,71 @@ def board_adsb_dipole(eps_r=4.5, tan_d=0.02, h=1.6e-3, copper_t=35e-6, **geo):
         f"Printed vertical dipole for 1090 MHz, board {bw:.1f} × {bl:.1f} mm. Lower arm = bottom-layer "
         "ground (also the microstrip ground), upper arm on the top layer, fed by a 50 Ω microstrip from "
         "an edge SMA at the bottom edge.",
+        "Port: 50 Ω between the SMA centre pin and the ground at the board edge; connector body and "
+        "cable not modelled (cable assumed choked).",
+    ]
+    return board
+
+
+# ----------------------------------------------------------------- printed Franklin collinear (edge SMA)
+def adsb_collinear_geometry(n_up=2, L_e=105.0, W_e=8.0, m_w=18.0, m_n=4, m_pitch=2.4, m_tw=0.8,
+                            m_lead=1.5, **dip):
+    """The printed dipole of `adsb_dipole_geometry` with `n_up` half-wave elements
+    stacked above it (Franklin collinear). Between the upper arm and each
+    element sits a meander on the top layer: it starts and ends on the axis,
+    runs `m_n` full passes of width `m_w` sideways (pitch `m_pitch`, track
+    `m_tw`); its sideways currents cancel in pairs, so it acts as a phase
+    reversal at the current minimum between elements. Dimensions in mm."""
+    g = adsb_dipole_geometry(**dip)
+    p = dict(dip)
+    y = float(np.max(g["arm"][:, 1]))                    # top of the dipole's upper arm
+    rect = lambda x0, y0, x1, y1: np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=float)
+    elems, meanders = [], []
+    m_n = int(round(m_n))
+    for _ in range(int(n_up)):
+        pts = [[0.0, y - 0.5], [0.0, y + m_lead]]
+        yy = y + m_lead
+        side = -1.0
+        pts.append([side * m_w / 2, yy])
+        for _k in range(m_n):
+            yy += m_pitch
+            pts.append([side * m_w / 2, yy])
+            side = -side
+            pts.append([side * m_w / 2, yy])
+        yy += m_pitch
+        pts.append([side * m_w / 2, yy])
+        pts.append([0.0, yy])
+        pts.append([0.0, yy + m_lead + 0.5])
+        meanders.append(np.array(pts))
+        y0 = yy + m_lead
+        elems.append(rect(-W_e / 2, y0, W_e / 2, y0 + L_e))
+        y = y0 + L_e
+    margin = p.get("margin", 1.0)
+    bw = max(g["board_mm"][0], m_w + m_tw + 2 * margin)
+    g["outline"] = rect(-bw / 2, 0.0, bw / 2, y + margin)
+    g["board_mm"] = (bw, y + margin)
+    g["elements"] = elems
+    g["meanders"] = [(m, m_tw) for m in meanders]
+    g["top_polys"] = g["top_polys"] + elems
+    g["top_lines"] = g["top_lines"] + g["meanders"]
+    return g
+
+
+def board_adsb_collinear(eps_r=4.5, tan_d=0.02, h=1.6e-3, copper_t=35e-6, **geo):
+    mm = 1e-3
+    g = adsb_collinear_geometry(**geo)
+    top = [Shape("line", p * mm, w * mm) for p, w in g["top_lines"]]
+    top += [Shape("poly", p * mm) for p in g["top_polys"] + [g["sig_pad"]]]
+    bottom = [Shape("poly", p * mm) for p in g["bottom"]]
+    vias = [(x * mm, y * mm) for x, y in g["vias"]]
+    port = {"kind": "vertical", "at": (0.0, 1.0 * mm), "r": 50.0, "pos": (0.0, 1.0 * mm)}
+    board = Board("ADS-B collinear", eps_r, tan_d, h, [g["outline"] * mm], {"top": top, "bottom": bottom},
+                  vias, port, copper_t, ground_facing={"top": 0.5, "bottom": 0.5})
+    bw, bl = g["board_mm"]
+    board.notes = [
+        f"Printed Franklin collinear for 1090 MHz, board {bw:.1f} × {bl:.1f} mm: the edge-SMA-fed "
+        f"printed dipole plus {len(g['elements'])} half-wave element(s) above it, each behind a "
+        "meander that reverses the current phase.",
         "Port: 50 Ω between the SMA centre pin and the ground at the board edge; connector body and "
         "cable not modelled (cable assumed choked).",
     ]
