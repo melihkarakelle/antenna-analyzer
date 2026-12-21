@@ -114,6 +114,25 @@ How the redesign was made (`core/patch_design.py`):
 
 ---
 
+## Case study 3 · ADS-B 1090 MHz printed dipole, edge SMA
+
+A vertical dipole printed on 24 × 107.5 mm FR4: the bottom-layer ground is the lower arm,
+the upper arm is on top, fed by a 50 Ω microstrip from an edge SMA. A 6.5 × 13 mm
+low-impedance line section next to the connector does the matching, so the board needs
+no parts besides the SMA. Tuned with FDTD runs of the impedance only (≈ 2 min each),
+then checked with a full run (preset `fdtd_adsb_1090`).
+
+| Full-wave result (FR4 εr 4.5, tan δ 0.02, 1.6 mm) | |
+|---|---|
+| At 1090 MHz | SWR 1.13 · 2.1 dBi · 95 % efficiency · omnidirectional around the board axis |
+| SWR < 2 | 1002 – 1325 MHz |
+| FR4 εr 4.2 … 4.7 | SWR at 1090 MHz 1.14 … 1.06 |
+
+`tools/make_adsb_board.sh <dir> '<params>'` writes the KiCad board (same geometry as the
+simulation, KiCad's edge-SMA footprint), runs DRC and packs the JLCPCB gerber zip.
+
+---
+
 ## More views
 
 <table>
@@ -133,6 +152,7 @@ How the redesign was made (`core/patch_design.py`):
 
 - PCB Yagi 868 MHz (wire model and full-wave)
 - 2×2 phased patch array: as drawn, and FR4 redesign (full-wave)
+- ADS-B 1090 MHz printed dipole with edge SMA (full-wave, ready-to-order board)
 - Yagi 3 and 5 elements, 868 MHz
 - Patch single and 2×2, 2.4 GHz
 - 2×2 patch with 180° phase shifter, 5.97 GHz
@@ -223,6 +243,7 @@ flowchart LR
 | `core/fdtd_scene.py`, `core/fdtd_boards.py` | Board rasterisation, post-processing; board builders |
 | `core/fdtd_run.py`, `core/fdtd_job.py` | Job spec, cache, API payload; job process |
 | `core/antennas.py` | Presets, builders, `analyze` / `sweep` / `benchmark` |
+| `tools/` | ADS-B dipole → KiCad board + gerbers (`make_adsb_board.sh`, needs KiCad 10) |
 | `server.py`, `API.md` | HTTP server, job queue; API contract |
 | `web/` | UI (three.js r170 vendored, MIT) |
 | `designs/` | Imported EasyEDA boards |

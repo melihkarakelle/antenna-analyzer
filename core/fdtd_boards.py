@@ -189,3 +189,84 @@ def board_patch2x2(eps_r=4.4, tan_d=0.02, h=1.6e-3, copper_t=35e-6, w50=1.6e-3, 
         "101 × 73 mm with a full ground plane on the bottom.",
     ]
     return board
+
+
+# ----------------------------------------------------------------- printed dipole (edge SMA)
+SMA_EDGE = {"sig_w": 1.27, "pad_y0": 0.5, "sig_y1": 3.7, "gnd_w": 1.35, "gnd_y1": 4.2,
+            "gnd_dx": 2.825}   # mm: KiCad SMA_Samtec_SMA-J-P-H-ST-EM1_EdgeMount, board edge at y = 0
+
+
+TAB_Y1 = 7.0          # top end of the SMA ground tabs (mm); keep >= 2 mm below the matching section
+
+
+def adsb_dipole_geometry(L_gnd=52.0, L_arm=50.0, W_gnd=22.0, W_arm=10.0, gap=2.0, w50=3.0,
+                         sec_w=0.0, sec_y=9.0, sec_l=0.0, margin=1.0, taper=0.0, edge=0.3):
+    """Printed vertical dipole fed from an edge SMA at the bottom edge (y = 0).
+
+    Bottom layer: ground arm, W_gnd x L_gnd (also the microstrip ground).
+    Top layer: the SMA pads; a 1.27 mm trace between the SMA ground pads, then a
+    50 ohm microstrip (w50) up the centre of the ground arm; at the ground edge
+    it crosses `gap` and becomes the upper arm (W_arm x L_arm, optional
+    triangular `taper` from the line into the arm). The SMA ground pads are
+    extended past the connector and stitched to the bottom ground with vias.
+    All dimensions in mm, copper kept `edge` mm from the board edge.
+    """
+    s = SMA_EDGE
+    bw = max(W_gnd, W_arm) + 2 * margin
+    y_arm = L_gnd + gap
+    by1 = y_arm + L_arm + margin
+    rect = lambda x0, y0, x1, y1: np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=float)
+    bottom = [rect(-W_gnd / 2, edge, W_gnd / 2, L_gnd)]
+    y_w = s["gnd_y1"] + 0.6                              # widen to w50 past the SMA ground pads
+    top_lines = [(np.array([[0.0, s["pad_y0"] + s["sig_w"] / 2], [0.0, y_w]]), s["sig_w"]),
+                 (np.array([[0.0, y_w], [0.0, y_arm + 0.5]]), w50)]
+    rf_polys = []
+    if sec_w > 0 and sec_l > 0:
+        rf_polys.append(rect(-sec_w / 2, sec_y, sec_w / 2, sec_y + sec_l))
+    if taper > 0:
+        arm = np.array([[-w50 / 2, y_arm], [w50 / 2, y_arm], [W_arm / 2, y_arm + taper],
+                        [W_arm / 2, y_arm + L_arm], [-W_arm / 2, y_arm + L_arm], [-W_arm / 2, y_arm + taper]])
+    else:
+        arm = rect(-W_arm / 2, y_arm, W_arm / 2, y_arm + L_arm)
+    gnd_tabs, gnd_pads, vias = [], [], []
+    for sx in (-1, 1):
+        cx = sx * s["gnd_dx"]
+        gnd_pads.append(rect(cx - s["gnd_w"] / 2, s["pad_y0"], cx + s["gnd_w"] / 2, s["gnd_y1"]))
+        # top ground tab: from the pad outwards, clear of the widened line
+        x_in = sx * (w50 / 2 + 1.2)
+        x_out = sx * min(W_gnd / 2, s["gnd_dx"] + 3.0)
+        x_pad = cx - sx * s["gnd_w"] / 2                  # inner edge of the SMA ground pad
+        gnd_tabs.append(np.array([[x_pad, s["pad_y0"]], [x_out, s["pad_y0"]], [x_out, TAB_Y1],
+                                  [x_in, TAB_Y1], [x_in, s["gnd_y1"]], [x_pad, s["gnd_y1"]]])[::sx])
+        for vx in (sx * (s["gnd_dx"] + 1.8), sx * (w50 / 2 + 2.0)):
+            for vy in (5.0, 6.2):
+                vias.append((vx, vy))
+        vias.append((sx * (s["gnd_dx"] + 1.8), 2.4))
+    top_polys = [arm] + rf_polys + gnd_tabs + gnd_pads
+    outline = rect(-bw / 2, 0.0, bw / 2, by1)
+    return {"outline": outline, "bottom": bottom, "top_lines": top_lines, "top_polys": top_polys,
+            "arm": arm, "rf_polys": rf_polys, "top_gnd": gnd_tabs,
+            "vias": vias, "board_mm": (bw, by1), "sig_pad": rect(-s["sig_w"] / 2, s["pad_y0"],
+                                                                  s["sig_w"] / 2, s["sig_y1"])}
+
+
+def board_adsb_dipole(eps_r=4.5, tan_d=0.02, h=1.6e-3, copper_t=35e-6, **geo):
+    mm = 1e-3
+    g = adsb_dipole_geometry(**geo)
+    top = [Shape("line", p * mm, w * mm) for p, w in g["top_lines"]]
+    top += [Shape("poly", p * mm) for p in g["top_polys"] + [g["sig_pad"]]]
+    bottom = [Shape("poly", p * mm) for p in g["bottom"]]
+    vias = [(x * mm, y * mm) for x, y in g["vias"]]
+    # SMA: centre pin on the top trace at the edge, legs to the ground (probe through the board)
+    port = {"kind": "vertical", "at": (0.0, 1.0 * mm), "r": 50.0, "pos": (0.0, 1.0 * mm)}
+    board = Board("ADS-B dipole", eps_r, tan_d, h, [g["outline"] * mm], {"top": top, "bottom": bottom},
+                  vias, port, copper_t, ground_facing={"top": 0.5, "bottom": 0.5})
+    bw, bl = g["board_mm"]
+    board.notes = [
+        f"Printed vertical dipole for 1090 MHz, board {bw:.1f} × {bl:.1f} mm. Lower arm = bottom-layer "
+        "ground (also the microstrip ground), upper arm on the top layer, fed by a 50 Ω microstrip from "
+        "an edge SMA at the bottom edge.",
+        "Port: 50 Ω between the SMA centre pin and the ground at the board edge; connector body and "
+        "cable not modelled (cable assumed choked).",
+    ]
+    return board
