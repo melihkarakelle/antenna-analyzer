@@ -338,6 +338,51 @@ def _patch_params(freq_mhz, eps_r, h_mm, tan_d, nx, ny, spacing_mm):
             "nx": nx, "ny": ny, "dx_mm": spacing_mm, "dy_mm": spacing_mm}
 
 
+def _edge_sma_presets():
+    """Printed antennas with an edge SMA built by fdtd_boards.GEOMETRIES (tools/make_board.sh)."""
+    from .fdtd_run import generic_defaults
+    base = {"eps_r": 4.5, "h_mm": 1.6, "tan_d": 0.02, "copper_um": 35, "mesh": "normal"}
+    moxon = _FDTD_COMMON + [_f("A", "Element width", "mm", 10, 200, 0.1), _f("B", "Driven tails", "mm", 1, 50, 0.05),
+                            _f("C", "Tip gap", "mm", 0.5, 30, 0.05), _f("D", "Reflector tails", "mm", 1, 60, 0.05),
+                            _f("tw", "Track width", "mm", 0.3, 5, 0.1), _f("y_ref", "Reflector position", "mm", 6, 40, 0.5),
+                            _f("w_top", "Feed line width at the front", "mm", 0.5, 8, 0.1),
+                            _f("feed_g", "Feed gap", "mm", 0.3, 5, 0.1)]
+    lpda = _FDTD_COMMON + [_f("l_max", "Longest half-element", "mm", 5, 70, 0.1), _f("tau", "Scale factor τ", "", 0.7, 0.97, 0.01),
+                           _f("sigma", "Spacing σ", "", 0.03, 0.2, 0.005), _f("n_el", "Elements", "", 4, 24, 1),
+                           _f("wb", "Boom width", "mm", 1, 8, 0.1), _f("tail", "Boom tail", "mm", 0, 40, 0.5)]
+    loaded = _FDTD_COMMON + [_f("W", "Width", "mm", 15, 100, 0.5), _f("L_g", "Ground plate length", "mm", 20, 120, 0.5),
+                             _f("n_u", "Meander passes", "", 1, 10, 1), _f("pu", "Meander pitch", "mm", 2, 30, 0.5),
+                             _f("hat_h", "Top plate height (tunes the frequency)", "mm", 0, 60, 0.1),
+                             _f("sec_w", "Matching pad width", "mm", 0, 45, 0.5), _f("sec_y", "Matching pad start", "mm", 8, 100, 0.5),
+                             _f("sec_l", "Matching pad length", "mm", 0, 40, 0.5)]
+
+    def make(pid, name, kind, desc, f0, band, sweep, schema, **geo):
+        return {"id": pid, "name": name, "group": "Your designs", "type": kind, "description": desc,
+                "sweep": {"start_mhz": sweep[0], "stop_mhz": sweep[1], "points": 161},
+                "params": {"freq_mhz": f0, "f0_mhz": f0, **base, "band_lo_mhz": band[0], "band_hi_mhz": band[1],
+                           **generic_defaults(kind), **geo}, "schema": schema}
+
+    mox = ("Printed Moxon rectangle on 1.6 mm FR4 with windows cut out of the board (less loss), edge SMA on the "
+           "reflector side, beam away from the SMA. ")
+    m24 = dict(A=37.2, B=4.4, C=4.3, D=7.18, tw=1.0, compact=1, gw=9, feed_g=0.8, win_m=1.0, margin=1.5, window=1,
+               y_ref=9, w_ps=3.8, w_top=2.6)
+    return [
+        make("fdtd_moxon_868", "868 MHz PCB Moxon, edge SMA · full-wave", "fdtd_moxon", mox + "115.5 × 61.5 mm.",
+             868, (677.04, 1076.32), (720, 1030), moxon, A=111.5, B=13.8, C=11.75, D=20.95, y_ref=12, window=1),
+        make("fdtd_moxon_915", "915 MHz PCB Moxon, edge SMA · full-wave", "fdtd_moxon", mox + "109.9 × 59.1 mm.",
+             915, (713.7, 1134.6), (760, 1090), moxon, A=105.9, B=13.1, C=11.15, D=19.9, y_ref=12, window=1),
+        make("fdtd_moxon_2400", "2.4 GHz PCB Moxon, edge SMA · full-wave", "fdtd_moxon", mox + "40.2 × 26.9 mm.",
+             2440, (1903.2, 3025.6), (2250, 2650), moxon, mesh="fine", **m24),
+        make("fdtd_lpda_2400_6000", "2.4–6 GHz PCB log-periodic, edge SMA · full-wave", "fdtd_lpda",
+             "Printed 15-element log-periodic dipole array on 1.6 mm FR4, edge SMA at the apex, beam towards the SMA. "
+             "70.5 × 116.6 mm.", 2400, (2150, 6450), (2370, 6230), lpda, blk_w=7.6, y0=11, n_el=15, wb=3.0, tail=12.5),
+        make("fdtd_dipole_433", "433 MHz short PCB dipole, edge SMA · full-wave", "fdtd_loaded",
+             "Shortened vertical dipole on 1.6 mm FR4: ground plate below, meander and top plate above, capacitive "
+             "matching pad. Narrow band. 49 × 135.8 mm.", 433.9, (338, 537), (400, 470), loaded,
+             L_g=70, n_u=3, pu=12, sec_w=36, sec_y=60, sec_l=9, hat_h=24.3),
+    ]
+
+
 def _presets():
     return [
         pcb_preset("PCB_868mhz_2026-11-29.json", 868.0, "pcb_yagi3_868", "PCB Yagi 3-element · 868 MHz (yours)",
@@ -392,7 +437,7 @@ def _presets():
                                    _f("sec_y", "Matching section start", "mm", 8, 40, 0.1),
                                    _f("sec_l", "Matching section length", "mm", 0, 40, 0.1),
                                    _f("corner_r", "Top corner radius", "mm", 0, 12, 0.5)]},
-        {"id": "fdtd_dipole_868", "name": "868 MHz PCB dipole, edge SMA · full-wave",
+        {"id": "fdtd_dipole_868", "name": "868/915 MHz PCB dipole, edge SMA · full-wave",
          "group": "Your designs", "type": "fdtd_adsb",
          "description": "Printed vertical dipole for 868 MHz LoRa / MeshCore on 1.6 mm FR4, same layout as the "
                         "ADS-B dipole scaled to 868 MHz: lower arm = bottom ground, upper arm on top, 50 Ω "
@@ -403,6 +448,7 @@ def _presets():
                     "W_gnd": 26.0, "W_arm": 12.0, "gap": 2.0, "w50": 3.0, "taper": 0.0,
                     "sec_w": 6.5, "sec_y": 9.0, "sec_l": 16.0, "corner_r": 10.0},
          "schema": None},
+        *_edge_sma_presets(),
         {"id": "fdtd_adsb_collinear3", "name": "ADS-B 1090 MHz PCB collinear ×3, edge SMA · full-wave",
          "group": "Your designs", "type": "fdtd_adsb_collinear",
          "description": "Printed Franklin collinear for ADS-B: the edge-SMA-fed printed dipole plus two "

@@ -124,16 +124,20 @@ then checked with a full run (preset `fdtd_adsb_1090`).
 
 | Full-wave result (FR4 εr 4.5, tan δ 0.02, 1.6 mm) | |
 |---|---|
-| At 1090 MHz | SWR 1.13 · 2.1 dBi · 95 % efficiency · omnidirectional around the board axis |
-| SWR < 2 | 1002 – 1325 MHz |
-| FR4 εr 4.2 … 4.7 | SWR at 1090 MHz 1.14 … 1.06 |
+| At 1090 MHz | SWR 1.27 · 2.1 dBi · 95 % efficiency · omnidirectional around the board axis |
+| SWR < 2 | 1021 – 1255 MHz |
+| FR4 εr 4.2 … 4.7 (unfitted mesh) | SWR at 1090 MHz 1.14 … 1.06 |
 
 The top corners (bare FR4, far from the SMA) are rounded R 8 mm; the full run with them gives
-the same result (SWR 1.12, 2.07 dBi).
+the same result.
 
 **Collinear ×3 version** (preset `fdtd_adsb_collinear3`, 24 × 407.5 mm): the same dipole plus
 two 105 mm half-wave elements, each behind a 13-pass sideways meander that reverses the current
 phase. Two capacitive pads beside the feed line match it.
+
+**Under review:** on the newer copper-fitted mesh (case study 4) the pattern holds (5.05 dBi at the
+horizon), but SWR at 1090 MHz comes out at 2.4 (0.6 mm mesh), so the matching pads are being re-tuned.
+The table is from the older, unfitted mesh.
 
 | Full-wave result (mesh 0.4 mm, 9.5 M cells) | |
 |---|---|
@@ -146,12 +150,38 @@ the beam on the horizon; the 0.4 mm check showed the beam 22° down with that de
 phase-critical structures on the final mesh.
 
 **868 MHz version** (preset `fdtd_dipole_868`, 28 × 136 mm, for LoRa / MeshCore nodes): the same
-layout scaled and re-tuned: SWR 1.06 at 868 MHz (≤ 1.07 over 863–870), SWR < 2 from 798 to
-1056 MHz, 2.0 dBi, 95 % efficiency; FR4 εr 4.2 … 4.7 gives SWR 1.05 … 1.10.
+layout scaled and re-tuned: SWR 1.10 at 868 MHz and 1.37 at 915 MHz, SWR < 2 from 807 to
+1056 MHz, 2.0 dBi, 95 % efficiency.
 
 `tools/make_adsb_board.sh <dir> '<params>'` writes the KiCad board (same geometry as the
 simulation, KiCad's edge-SMA footprint), runs DRC and packs the JLCPCB gerber zip
 (`NAME=...` sets the file names; `n_up > 0` in the params builds the collinear).
+
+---
+
+## Case study 4 · Edge-SMA antennas under 150 mm, and a mesh lesson
+
+Five more ready-to-order boards on 1.6 mm FR4 (εr 4.5), each needing only an edge SMA:
+
+| Preset | Board (mm) | SWR | Gain | F/B | Efficiency |
+|---|---|---|---|---|---|
+| `fdtd_moxon_868` | 115.5 × 61.5 | 1.03 at 868 MHz | 5.5 dBi | 25 dB | 90 % |
+| `fdtd_moxon_915` | 109.9 × 59.1 | 1.09 at 915 MHz, ≤ 1.37 over 902–928 | 5.5 dBi | 26 dB | 90 % |
+| `fdtd_moxon_2400` | 40.2 × 26.9 | 1.13 at 2440 MHz, ≤ 1.62 over 2400–2483 | 5.1 dBi | 15 dB | 82 % |
+| `fdtd_lpda_2400_6000` | 70.5 × 116.6 | ≤ 2.05 over 2.4–6 GHz, except 2.65 near 5635 MHz | 4.9–7.2 dBi | > 20 dB | 55–76 % |
+| `fdtd_dipole_433` | 49.0 × 135.8 | ≤ 1.28 over 433.05–434.79 MHz, SWR < 2 only 429–442 | 1.2 dBi | – | 86 % |
+
+- Moxon: windows cut out of the FR4 between the elements raise efficiency from about 70 % to 90 %.
+- LPDA: extending the boom behind the longest element removed most of the SWR ripple.
+- The 2.4 GHz Moxon and the 433 MHz dipole are narrow, so the real FR4 εr matters.
+
+**Mesh lesson.** With a uniform grid every copper edge is rounded to the nearest cell, and the 868 MHz
+Moxon moved from 868 to 886 MHz between a 0.4 and a 0.3 mm mesh. The edge-SMA boards now use a mesh
+fitted to the copper edges (`fdtd_scene.fitted_axis`, thirds rule). The same antenna then gives 882, 886
+and 886 MHz at 0.6, 0.4 and 0.3 mm.
+
+`NAME=X tools/make_board.sh <dir> <moxon|lpda|meander|loaded> '<params>'` writes the KiCad board, runs DRC
+and packs the gerber zip.
 
 ---
 
@@ -177,6 +207,7 @@ simulation, KiCad's edge-SMA footprint), runs DRC and packs the JLCPCB gerber zi
 - ADS-B 1090 MHz printed dipole with edge SMA (full-wave, ready-to-order board)
 - ADS-B 1090 MHz printed collinear ×3, 5.4 dBi (full-wave, ready-to-order board)
 - 868 MHz printed dipole with edge SMA for LoRa / MeshCore (full-wave, ready-to-order board)
+- Moxon 868 / 915 / 2400 MHz, 2.4–6 GHz log-periodic and short 433 MHz dipole, all printed with edge SMA (full-wave, ready-to-order boards)
 - Yagi 3 and 5 elements, 868 MHz
 - Patch single and 2×2, 2.4 GHz
 - 2×2 patch with 180° phase shifter, 5.97 GHz
@@ -267,7 +298,7 @@ flowchart LR
 | `core/fdtd_scene.py`, `core/fdtd_boards.py` | Board rasterisation, post-processing; board builders |
 | `core/fdtd_run.py`, `core/fdtd_job.py` | Job spec, cache, API payload; job process |
 | `core/antennas.py` | Presets, builders, `analyze` / `sweep` / `benchmark` |
-| `tools/` | ADS-B dipole → KiCad board + gerbers (`make_adsb_board.sh`, needs KiCad 10) |
+| `tools/` | Printed antennas → KiCad board + gerbers (`make_adsb_board.sh`, `make_board.sh`, need KiCad 10) |
 | `server.py`, `API.md` | HTTP server, job queue; API contract |
 | `web/` | UI (three.js r170 vendored, MIT) |
 | `designs/` | Imported EasyEDA boards |

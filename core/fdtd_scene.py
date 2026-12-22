@@ -103,18 +103,68 @@ def shapes_bbox(board):
 
 
 # ----------------------------------------------------------------- scene
-def build_scene(board: Board, f_lo, f_hi, cell=0.5e-3, npml=10):
-    """Rasterise the board. Bottom copper at z = 0, top copper at z = h."""
+def _edge_lines(board, axis, cell):
+    """Grid lines wanted along `axis` so that copper edges sit at a fixed place in their cell
+    (thirds rule: last metal line cell/3 inside the edge, first free line 2 cell/3 outside).
+    Without this every edge is rounded to the nearest cell and the resonance drifts with the mesh."""
+    want = []
+    for shapes in board.layers.values():
+        for s in shapes:
+            segs = [s.pts] if s.kind == "poly" else [np.array([a, b]) for a, b in zip(s.pts[:-1], s.pts[1:])]
+            for q in segs:
+                pad = s.width / 2 if s.kind == "line" else 0.0
+                lo, hi = q[:, axis].min() - pad, q[:, axis].max() + pad
+                inner = -1.0 if s.hole else 1.0            # metal lies outside a hole
+                for e, side in ((lo, inner), (hi, -inner)):
+                    want += [e + side * cell / 3, e - side * 2 * cell / 3]
+    return want
+
+
+def fitted_axis(want, soft, fine_lo, fine_hi, h, lo, hi, hmax):
+    """Like graded_axis, but the fine region passes through the `want` lines (lines closer than
+    h/2 are merged to their mean) and through the `soft` ones where there is room."""
+    core = [fine_lo]
+    group = []
+    for v in sorted(v for v in want if fine_lo + h / 2 < v < fine_hi - h / 2) + [np.inf]:
+        if group and v - group[0] > 0.5 * h:
+            core.append(float(np.mean(group)))
+            group = []
+        group.append(v)
+    core.append(fine_hi)
+    merged = [core[0]]
+    for v in core[1:]:
+        if v - merged[-1] < 0.45 * h and len(merged) > 1:
+            merged[-1] = 0.5 * (merged[-1] + v) if v != fine_hi else v
+        else:
+            merged.append(v)
+    for v in soft:
+        if fine_lo < v < fine_hi and np.min(np.abs(np.array(merged) - v)) > 0.5 * h:
+            merged = sorted(merged + [v])
+    out = [merged[0]]
+    for a, b in zip(merged[:-1], merged[1:]):
+        n = max(1, int(math.ceil((b - a) / (1.02 * h))))
+        out += list(np.linspace(a, b, n + 1)[1:])
+    outer = graded_axis(fine_lo, fine_hi, h, lo, hi, hmax)
+    return np.concatenate([outer[outer < fine_lo - 1e-9], out, outer[outer > fine_hi + 1e-9]])
+
+
+def build_scene(board: Board, f_lo, f_hi, cell=0.5e-3, npml=10, fit=False):
+    """Rasterise the board. Bottom copper at z = 0, top copper at z = h.
+    fit: place grid lines at the copper edges (rectilinear boards)."""
     (x0, y0), (x1, y1) = shapes_bbox(board)
     lam_max = C0 / f_lo
     lam_min = C0 / f_hi
     air = max(lam_max / 6, 0.03)
     hmax = lam_min / 12
     margin = 4 * cell
-    keys_x = [v for s in sum(board.layers.values(), []) for v in s.pts[:, 0]]
-    keys_y = [v for s in sum(board.layers.values(), []) for v in s.pts[:, 1]]
     x = graded_axis(x0 - margin, x1 + margin, cell, x0 - air - npml * hmax, x1 + air + npml * hmax, hmax)
     y = graded_axis(y0 - margin, y1 + margin, cell, y0 - air - npml * hmax, y1 + air + npml * hmax, hmax)
+    if fit:
+        soft = [sorted({round(float(v), 7) for poly in board.outline for v in poly[:, a]}) for a in (0, 1)]
+        x = fitted_axis(_edge_lines(board, 0, cell), soft[0], x0 - margin, x1 + margin, cell,
+                        x0 - air - npml * hmax, x1 + air + npml * hmax, hmax)
+        y = fitted_axis(_edge_lines(board, 1, cell), soft[1], y0 - margin, y1 + margin, cell,
+                        y0 - air - npml * hmax, y1 + air + npml * hmax, hmax)
     nsub = max(4, int(math.ceil(board.h / (0.45e-3))))
     dz = board.h / nsub
     zc = list(np.linspace(0, board.h, nsub + 1))

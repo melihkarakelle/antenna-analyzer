@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import json
 import math
 import time
@@ -30,6 +31,15 @@ VERSION = 3
 MESH = {"coarse": 1.5, "normal": 1.0, "fine": 0.75}
 ADSB_DEFAULTS = {"L_gnd": 52.0, "L_arm": 50.0, "W_gnd": 22.0, "W_arm": 10.0, "gap": 2.0, "w50": 3.0,
                  "taper": 0.0, "sec_w": 0.0, "sec_y": 9.0, "sec_l": 0.0, "corner_r": 8.0, "pad_y": 0.0, "pad_w": 0.0, "pad_l": 0.0}
+GENERIC = {"fdtd_moxon": "moxon", "fdtd_lpda": "lpda", "fdtd_meander": "meander", "fdtd_loaded": "loaded"}
+
+
+def generic_defaults(kind):
+    """Geometry parameters (name -> default) of a generic edge-SMA board type."""
+    sig = inspect.signature(FB.GEOMETRIES[GENERIC[kind]])
+    return {k: float(v.default) for k, v in sig.parameters.items()}
+
+
 COLLINEAR_DEFAULTS = {"n_up": 2, "L_e": 105.0, "W_e": 8.0, "m_w": 18.0, "m_n": 4, "m_pitch": 2.4,
                       "m_tw": 0.8, "m_lead": 1.5}
 
@@ -75,6 +85,12 @@ def job_spec(kind, params):
         spec["f0_mhz"] = float(p.get("f0_mhz", 1090))
         for k, v in {**ADSB_DEFAULTS, **COLLINEAR_DEFAULTS}.items():
             spec[k] = float(p.get(k, v))
+    elif kind in GENERIC:
+        spec["f0_mhz"] = float(p.get("f0_mhz", 868))
+        spec["band"] = [float(p.get("band_lo_mhz", 0.78 * spec["f0_mhz"])), float(p.get("band_hi_mhz", 1.24 * spec["f0_mhz"]))]
+        spec["cell_mm"] = 0.4
+        for k, v in generic_defaults(kind).items():
+            spec[k] = float(p.get(k, v))
     elif kind == "fdtd_adsb":
         spec["band"] = [float(p.get("band_lo_mhz", 850)), float(p.get("band_hi_mhz", 1350))]
         spec["cell_mm"] = 0.4
@@ -83,6 +99,8 @@ def job_spec(kind, params):
             spec[k] = float(p.get(k, v))
     else:
         raise ValueError(f"Unknown full-wave type: {kind}")
+    if kind in GENERIC or kind in ("fdtd_adsb", "fdtd_adsb_collinear"):
+        spec["mesh_fit"] = 1                  # grid lines on the copper edges (see fdtd_scene.fitted_axis)
     lo, hi = spec["band"]
     if not (0 < lo < hi and hi / lo <= 3):
         raise ValueError("Band: start must be below stop (ratio at most 3).")
@@ -106,6 +124,9 @@ def make_board(spec):
     if spec["kind"] == "fdtd_adsb_collinear":
         keys = {**ADSB_DEFAULTS, **COLLINEAR_DEFAULTS}
         return FB.board_adsb_collinear(eps, tan_d, h, t, **{k: spec[k] for k in keys})
+    if spec["kind"] in GENERIC:
+        return FB.board_generic(GENERIC[spec["kind"]], eps, tan_d, h, t,
+                                **{k: spec[k] for k in generic_defaults(spec["kind"])})
     if spec["kind"] == "fdtd_adsb":
         return FB.board_adsb_dipole(eps, tan_d, h, t, **{k: spec[k] for k in ADSB_DEFAULTS})
     if spec["kind"] == "fdtd_patch_fr4":
@@ -129,7 +150,7 @@ def dft_freqs(spec, n=13):
 def simulate(spec, progress=None, cancel=None):
     board = make_board(spec)
     lo, hi = (v * 1e6 for v in spec["band"])
-    sc = S.build_scene(board, lo, hi, cell=spec["cell_mm"] * 1e-3)
+    sc = S.build_scene(board, lo, hi, cell=spec["cell_mm"] * 1e-3, fit=bool(spec.get("mesh_fit")))
     sol = F.Solver(sc)
     fq = dft_freqs(spec)
     t0 = time.perf_counter()

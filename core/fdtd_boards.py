@@ -363,3 +363,314 @@ def board_adsb_collinear(eps_r=4.5, tan_d=0.02, h=1.6e-3, copper_t=35e-6, **geo)
         "cable not modelled (cable assumed choked).",
     ]
     return board
+
+
+# ----------------------------------------------------------------- generic edge-SMA boards
+# A geometry is a dict: "items" = [{"layer": "top"|"bottom", "net": "RF"|"GND", "kind": "poly"|"line",
+# "pts": (n,2) mm, "w": mm}], "vias" = [(x, y, net)], "outline" (n,2) mm, "corners" (rounded outline
+# arcs for KiCad), "board_mm", "sig_pad_centre", "gnd_pad_centre_y", "texts". The SMA sits on the
+# bottom edge (y = 0), centre pin on the top layer at x = 0.
+def _rect(x0, y0, x1, y1):
+    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=float)
+
+
+def _item(layer, net, pts, w=0.0):
+    return {"layer": layer, "net": net, "kind": "line" if w > 0 else "poly", "pts": np.asarray(pts, float), "w": float(w)}
+
+
+def _sma_parts(w50, compact=False):
+    """Edge SMA launch: signal pad + 1.27 mm trace to y_w, top ground pads/tabs and vias.
+    compact: tabs only over the ground pads (for boards with a narrow ground at the SMA)."""
+    s = SMA_EDGE
+    y_w = s["gnd_y1"] + 0.6
+    items = [_item("top", "RF", _rect(-s["sig_w"] / 2, s["pad_y0"], s["sig_w"] / 2, s["sig_y1"])),
+             _item("top", "RF", [[0.0, s["pad_y0"] + s["sig_w"] / 2], [0.0, y_w]], s["sig_w"])]
+    vias = []
+    for sx in (-1, 1):
+        cx = sx * s["gnd_dx"]
+        items.append(_item("top", "GND", _rect(cx - s["gnd_w"] / 2, s["pad_y0"], cx + s["gnd_w"] / 2, s["gnd_y1"])))
+        if compact:      # pad + short tab above it, one via over the tab, one beside the pad
+            x_a, x_b = sorted((cx - s["gnd_w"] / 2, cx + s["gnd_w"] / 2))
+            items.append(_item("top", "GND", _rect(x_a, s["pad_y0"], x_b, 5.3)))
+            vias += [(cx, 4.85, "GND")]
+        else:
+            x_in = sx * (w50 / 2 + 1.2)
+            x_out = sx * (s["gnd_dx"] + 3.0)
+            x_pad = cx - sx * s["gnd_w"] / 2
+            items.append(_item("top", "GND", np.array([[x_pad, s["pad_y0"]], [x_out, s["pad_y0"]], [x_out, TAB_Y1],
+                                                       [x_in, TAB_Y1], [x_in, s["gnd_y1"]], [x_pad, s["gnd_y1"]]])[::sx]))
+            for vx in (sx * (s["gnd_dx"] + 1.8), sx * (w50 / 2 + 2.0)):
+                for vy in (5.0, 6.2):
+                    vias.append((vx, vy, "GND"))
+            vias.append((sx * (s["gnd_dx"] + 1.8), 2.4, "GND"))
+    return items, vias, y_w
+
+
+def _safe_corner_r(r, bw, by1, items, clear=0.6):
+    """Largest radius <= r whose corner arcs stay `clear` mm from all copper."""
+    pts = []
+    for it in items:
+        p = np.asarray(it["pts"], float)
+        if it["kind"] == "line":         # sample the track edges
+            for a, b in zip(p[:-1], p[1:]):
+                for t in np.linspace(0, 1, 25):
+                    q = a + t * (b - a)
+                    pts += [q + it["w"] / 2 * np.array([c, d]) for c, d in ((1, 1), (1, -1), (-1, 1), (-1, -1), (0, 1), (1, 0))]
+        else:
+            pts += list(p)
+    pts = np.abs(np.array(pts)) * np.array([1, 0]) + np.array(pts) * np.array([0, 1])   # mirror to x > 0
+    while r > 0:
+        cx, cy = bw / 2 - r, by1 - r
+        m = (pts[:, 0] > cx) & (pts[:, 1] > cy)
+        if not m.any() or np.max(np.hypot(pts[m, 0] - cx, pts[m, 1] - cy)) <= r - clear:
+            return r
+        r = max(r - 0.25, 0.0)
+    return 0.0
+
+
+def _outline_rounded_top(bw, by1, r, n_seg=12):
+    """Board rect from y = 0 to by1, the two corners at y = by1 rounded with radius r."""
+    if r <= 1e-6:
+        return _rect(-bw / 2, 0.0, bw / 2, by1), []
+    th = np.linspace(0.0, np.pi / 2, n_seg + 1)
+    cr, cl = (bw / 2 - r, by1 - r), (-bw / 2 + r, by1 - r)
+    right = np.column_stack([cr[0] + r * np.cos(th), cr[1] + r * np.sin(th)])
+    left = np.column_stack([cl[0] + r * np.cos(np.pi / 2 + th), cl[1] + r * np.sin(np.pi / 2 + th)])
+    return (np.vstack([[[-bw / 2, 0.0], [bw / 2, 0.0]], right, left]),
+            [{"c": list(cr), "r": r, "a0": 0.0, "a1": 90.0}, {"c": list(cl), "r": r, "a0": 90.0, "a1": 180.0}])
+
+
+def _path_len_cut(pts, s0, s1):
+    """Sub-polyline of `pts` between arc lengths s0 and s1."""
+    pts = np.asarray(pts, float)
+    seg = np.hypot(*np.diff(pts, axis=0).T)
+    cum = np.concatenate([[0], np.cumsum(seg)])
+    s0, s1 = max(0.0, s0), min(cum[-1], s1)
+    at = lambda s: pts[min(np.searchsorted(cum, s, side="right") - 1, len(seg) - 1)] + \
+        (s - cum[min(np.searchsorted(cum, s, side="right") - 1, len(seg) - 1)]) / \
+        max(seg[min(np.searchsorted(cum, s, side="right") - 1, len(seg) - 1)], 1e-12) * \
+        np.diff(pts, axis=0)[min(np.searchsorted(cum, s, side="right") - 1, len(seg) - 1)]
+    inner = [p for p, c in zip(pts, cum) if s0 < c < s1]
+    return np.array([at(s0)] + inner + [at(s1)])
+
+
+def moxon_geometry(A=121.0, B=15.0, C=6.0, D=22.7, tw=2.0, y_ref=16.0, gw=14.0, w50=3.0, w_ps=3.8,
+                   w_top=3.8, t_frac=0.6, feed_g=1.2, margin=2.0, corner_r=5.0, window=0, win_m=1.5, compact=0):
+    """Printed Moxon rectangle with an edge SMA on the reflector side (beam away from the SMA, +y).
+
+    Bottom layer: ground strip from the SMA to the reflector (bonded at the reflector centre, a
+    zero-voltage point), the reflector (centreline y_ref, tails D towards the front), a tapered
+    balun (ground strip gw -> w_ps over t_frac of the reflector-driven distance) and the driven
+    element (centreline y_drv, tails B back towards the reflector, tip gap C). The left driven
+    half grows out of the ground strip; the right half starts feed_g beside it and is fed from the
+    top-layer microstrip through two vias. All dimensions in mm (A = outer copper width)."""
+    y_drv = y_ref + D + C + B
+    xa = A / 2 - tw / 2
+    items, vias, y_w = _sma_parts(w50, compact=bool(compact))
+    g = []
+    # ground strip + taper (bottom, GND)
+    y_t = y_ref + t_frac * (y_drv - y_ref)
+    g.append(_item("bottom", "GND", _rect(-gw / 2, 0.3, gw / 2, y_ref)))
+    g.append(_item("bottom", "GND", np.array([[-gw / 2, y_ref], [gw / 2, y_ref], [w_ps / 2, y_t], [w_ps / 2, y_drv],
+                                              [-w_ps / 2, y_drv], [-w_ps / 2, y_t]])))
+    # reflector (bottom, GND) and driven element halves (bottom)
+    g.append(_item("bottom", "GND", [[-xa, y_ref + D - tw / 2], [-xa, y_ref], [xa, y_ref], [xa, y_ref + D - tw / 2]], tw))
+    g.append(_item("bottom", "GND", [[0.0, y_drv], [-xa, y_drv], [-xa, y_drv - B + tw / 2]], tw))
+    x_r0 = w_ps / 2 + feed_g + tw / 2
+    g.append(_item("bottom", "RF", [[x_r0, y_drv], [xa, y_drv], [xa, y_drv - B + tw / 2]], tw))
+    # microstrip (top): 50 ohm to the reflector, taper to w_top, jog over the feed gap to the vias
+    x_v = x_r0 + 0.3
+    if compact:      # keep the 1.27 mm launch until clear of the compact ground tabs
+        g.append(_item("top", "RF", [[0.0, y_w], [0.0, 7.0]], SMA_EDGE["sig_w"]))
+        y_w = 7.0
+    g.append(_item("top", "RF", [[0.0, y_w], [0.0, y_ref]], w50))
+    g.append(_item("top", "RF", np.array([[-w50 / 2, y_ref], [w50 / 2, y_ref], [w_top / 2, y_t],
+                                          [-w_top / 2, y_t]])))
+    g.append(_item("top", "RF", [[0.0, y_t], [0.0, y_drv]], w_top))
+    g.append(_item("top", "RF", [[0.0, y_drv], [x_v + 0.6, y_drv]], max(tw, 1.6)))
+    vias += [(x_v, y_drv, "RF"), (x_v + 0.9, y_drv, "RF")]
+    bw = A + 2 * margin
+    by1 = y_drv + tw / 2 + margin
+    outline, corners = _outline_rounded_top(bw, by1, _safe_corner_r(corner_r, bw, by1, items + g))
+    holes = []
+    if window:       # cut the FR4 out between reflector and driven element (less loading and loss)
+        y_lo, y_hi = y_ref + tw / 2 + win_m, y_drv - tw / 2 - win_m
+        x_out = xa - tw / 2 - win_m
+        half = lambda yy: (gw / 2 + (w_ps - gw) / 2 * min(max((yy - y_ref) / max(y_t - y_ref, 1e-9), 0), 1))
+        for sx in (-1, 1):
+            x_lo_in = max(half(y_lo), w50 / 2) + win_m
+            x_t_in = max(w_ps, w_top) / 2 + win_m
+            if sx > 0:
+                x_t_in = max(x_t_in, x_v + 0.9 + 0.5 + win_m) if y_hi > y_drv - 3 else x_t_in
+            pts = [[x_out, y_lo], [x_lo_in, y_lo], [x_t_in, y_t], [x_t_in, y_hi], [x_out, y_hi]]
+            holes.append(np.array([[sx * x, y] for x, y in pts]))
+    return {"items": items + g, "vias": vias, "outline": outline, "corners": corners, "board_mm": (bw, by1),
+            "holes": holes, "y_ref": y_ref, "y_drv": y_drv}
+
+
+def lpda_geometry(l_max=33.0, tau=0.88, sigma=0.10, n_el=13, wb=3.0, tw=1.5, tw_min=1.0, y0=7.0,
+                  tail=2.0, margin=1.5, blk_w=9.2, blk_y=5.6, corner_r=4.0):
+    """Printed log-periodic dipole array, edge SMA at the apex (small end, y = 0); beam towards
+    the SMA (-y). Two booms (top = RF, bottom = GND, width wb) form the feed line; element k
+    (k = 0 shortest) has half-length l_max * tau**(n_el-1-k), its top half on one side and its
+    bottom half on the other, alternating along the boom. Spacing to the next (longer) element
+    d = 4 sigma l_next. Dimensions in mm."""
+    n = int(round(n_el))
+    l = [l_max * tau ** (n - 1 - k) for k in range(n)]
+    ys = [y0]
+    for k in range(n - 1):
+        ys.append(ys[-1] + 4 * sigma * l[k + 1])
+    items, vias, y_w = _sma_parts(1.27, compact=True)
+    y_end = ys[-1] + tail
+    wl = min(wb, 2.6)                    # launch: boom narrowed between the SMA ground tabs
+    items.append(_item("top", "RF", _rect(-wl / 2, SMA_EDGE["sig_y1"] - 0.2, wl / 2, 6.0)))
+    items.append(_item("top", "RF", _rect(-wb / 2, 6.0, wb / 2, y_end)))
+    items.append(_item("bottom", "GND", _rect(-blk_w / 2, 0.3, blk_w / 2, blk_y)))
+    items.append(_item("bottom", "GND", _rect(-wb / 2, 0.3, wb / 2, y_end)))
+    for k in range(n):
+        side = 1 if k % 2 == 0 else -1
+        w = max(tw_min, min(tw, tw * l[k] / l[-1] * 2))
+        items.append(_item("top", "RF", [[0.0, ys[k]], [side * l[k], ys[k]]], w))
+        items.append(_item("bottom", "GND", [[0.0, ys[k]], [-side * l[k], ys[k]]], w))
+    bw = 2 * (l[-1] + tw / 2 + margin)
+    by1 = y_end + margin
+    outline, corners = _outline_rounded_top(bw, by1, _safe_corner_r(corner_r, bw, by1, items))
+    return {"items": items, "vias": vias, "outline": outline, "corners": corners, "board_mm": (bw, by1),
+            "elements": list(zip(ys, l))}
+
+
+def meander_dipole_geometry(W=44.0, gw=8.0, pl=11.0, n_l=4, tw_u=1.5, pu=4.5, n_u=6, u_last=0.0, W_u=0.0,
+                            gap=2.0, w50=3.0, blk_w=14.0, blk_y=9.0, margin=1.5, corner_r=6.0,
+                            sec_w=0.0, sec_s=0.0, sec_l=0.0, stub_l=0.0, stub_s=0.0, stub_w=1.5):
+    """Shortened printed dipole (433 MHz class) fed from an edge SMA.
+
+    Lower arm (bottom, GND): the SMA ground block, then a meandering ground strip (width gw,
+    centreline pitch pl, n_l full passes of width W) that ends on the axis at the feed. The 50 ohm
+    microstrip on the top layer follows the same centreline (the strip is its ground), crosses the
+    feed gap and continues as the upper arm: a meander trace (tw_u, pitch pu, n_u full passes of
+    width W_u or W, plus a last partial pass u_last). Like a sleeve, the lower arm keeps the cable
+    shield at its quiet end. Optional low-Z matching section (sec_w x sec_l at path length sec_s)
+    and an open shunt stub along the path (stub_l at path length stub_s, on the strip). mm."""
+    items, vias, y_w = _sma_parts(w50)
+    X = W / 2 - gw / 2
+    y_a = blk_y + gw / 2 - 0.5
+    path = [[0.0, y_w], [0.0, y_a], [X, y_a]]
+    y, side = y_a, 1
+    for _ in range(int(round(n_l))):
+        y += pl
+        path.append([side * X, y])
+        side = -side
+        path.append([side * X, y])
+    y += pl
+    path.append([side * X, y])
+    path.append([0.0, y])
+    y_f = y + gw / 2
+    path_g = path[1:]
+    items.append(_item("bottom", "GND", _rect(-blk_w / 2, 0.3, blk_w / 2, blk_y)))
+    items.append(_item("bottom", "GND", path_g, gw))
+    items.append(_item("top", "RF", path + [[0.0, y_f + gap + 0.5]], w50))
+    if sec_w > 0 and sec_l > 0:
+        items.append(_item("top", "RF", _path_len_cut(path, sec_s, sec_s + sec_l), sec_w))
+    # upper arm
+    Wu = W_u if W_u > 0 else W
+    Xu = Wu / 2 - tw_u / 2
+    yb = y_f + gap + tw_u / 2 + 1.0
+    up = [[0.0, y_f + gap + 0.2], [0.0, yb], [Xu, yb]]
+    yy, side = yb, 1
+    for _ in range(int(round(n_u))):
+        yy += pu
+        up.append([side * Xu, yy])
+        side = -side
+        up.append([side * Xu, yy])
+    if u_last > 0:
+        yy += pu
+        up.append([side * Xu, yy])
+        up.append([side * Xu - side * min(u_last, 2 * Xu), yy])
+    items.append(_item("top", "RF", up, tw_u))
+    bw = max(W, Wu) + 2 * margin
+    by1 = yy + tw_u / 2 + margin
+    outline, corners = _outline_rounded_top(bw, by1, _safe_corner_r(corner_r, bw, by1, items))
+    return {"items": items, "vias": vias, "outline": outline, "corners": corners, "board_mm": (bw, by1),
+            "y_feed": y_f, "path_len": float(np.sum(np.hypot(*np.diff(np.array(path), axis=0).T)))}
+
+
+def loaded_dipole_geometry(W=46.0, L_g=60.0, gap=2.0, tw_u=1.5, pu=8.0, n_u=6, u_last=0.0, hat_h=10.0,
+                           lead=2.0, w50=3.0, sec_w=0.0, sec_y=9.0, sec_l=0.0, margin=1.5, corner_r=6.0,
+                           g_slots=0, g_slot_w=1.0, g_slot_d=0.0):
+    """Shortened printed dipole (433 MHz class) fed from an edge SMA: lower arm = solid bottom ground
+    plate W x L_g (microstrip ground, optional g_slots pairs of side slots g_slot_d deep to add
+    inductance), upper arm on the top layer = a wide-pitch meander (tw_u, pitch pu, n_u full passes,
+    last partial pass u_last) ending in a capacitive top-hat plate (hat_h tall, full width).
+    Optional low-Z matching section on the microstrip (sec_w x sec_l at sec_y). mm."""
+    items, vias, y_w = _sma_parts(w50)
+    items.append(_item("bottom", "GND", _rect(-W / 2, 0.3, W / 2, L_g)))
+    if g_slots and g_slot_d > 0:               # comb slots from both edges (holes in the plate)
+        n = int(round(g_slots))
+        for k in range(n):
+            yc = TAB_Y1 + 4 + (L_g - TAB_Y1 - 6) * (k + 0.5) / n
+            for sx in (-1, 1):
+                x_e = sx * W / 2
+                items.append({"layer": "bottom", "net": "GND", "kind": "hole",
+                              "pts": _rect(min(x_e, x_e - sx * g_slot_d), yc - g_slot_w / 2, max(x_e, x_e - sx * g_slot_d),
+                                           yc + g_slot_w / 2), "w": 0.0})
+    items.append(_item("top", "RF", [[0.0, y_w], [0.0, L_g + gap + 0.5]], w50))
+    if sec_w > 0 and sec_l > 0:
+        items.append(_item("top", "RF", _rect(-sec_w / 2, sec_y, sec_w / 2, sec_y + sec_l)))
+    Xu = W / 2 - tw_u / 2
+    yb = L_g + gap + lead
+    up = [[0.0, L_g + gap + 0.2], [0.0, yb], [Xu, yb]]
+    yy, side = yb, 1
+    for _ in range(int(round(n_u))):
+        yy += pu
+        up.append([side * Xu, yy])
+        side = -side
+        up.append([side * Xu, yy])
+    if u_last > 0:
+        yy += pu
+        up.append([side * Xu, yy])
+        up.append([side * Xu - side * min(u_last, 2 * Xu), yy])
+    items.append(_item("top", "RF", up, tw_u))
+    y_top = yy + tw_u / 2
+    if hat_h > 0:
+        items.append(_item("top", "RF", _rect(-W / 2, yy - tw_u / 2, W / 2, yy + hat_h)))
+        y_top = yy + hat_h
+    bw = W + 2 * margin
+    by1 = y_top + margin
+    outline, corners = _outline_rounded_top(bw, by1, _safe_corner_r(corner_r, bw, by1, [i for i in items if i["kind"] != "hole"]))
+    return {"items": items, "vias": vias, "outline": outline, "corners": corners, "board_mm": (bw, by1)}
+
+
+GEOMETRIES = {"moxon": moxon_geometry, "lpda": lpda_geometry, "meander": meander_dipole_geometry,
+              "loaded": loaded_dipole_geometry}
+
+
+def board_from_geometry(g, name, eps_r=4.5, tan_d=0.02, h=1.6e-3, copper_t=35e-6, notes=()):
+    mm = 1e-3
+    layers = {"top": [], "bottom": []}
+    for it in g["items"]:
+        if it["kind"] == "line":
+            layers[it["layer"]].append(Shape("line", it["pts"] * mm, it["w"] * mm))
+        elif it["kind"] == "hole":
+            layers[it["layer"]].append(Shape("poly", it["pts"] * mm, hole=True))
+        else:
+            layers[it["layer"]].append(Shape("poly", it["pts"] * mm))
+    vias = [(x * mm, y * mm) for x, y, _n in g["vias"]]
+    # the SMA body clamps the board edge and joins its top and bottom ground legs: model it as
+    # vertical conductors through the ground pads (not drilled; FDTD model only)
+    s = SMA_EDGE
+    vias += [(sx * s["gnd_dx"] * mm, yy * mm) for sx in (-1, 1) for yy in (0.9, 1.9, 2.9, 3.9)]
+    port = {"kind": "vertical", "at": (0.0, 1.0 * mm), "r": 50.0, "pos": (0.0, 1.0 * mm)}
+    board = Board(name, eps_r, tan_d, h, [g["outline"] * mm] + [hh * mm for hh in g.get("holes", [])], layers, vias,
+                  port, copper_t, ground_facing={"top": 0.5, "bottom": 0.5})
+    bw, bl = g["board_mm"]
+    board.notes = [f"{name}, board {bw:.1f} × {bl:.1f} mm, fed from an edge SMA at the bottom edge."] + list(notes) + [
+        "Port: 50 Ω between the SMA centre pin and the ground at the board edge; connector body and "
+        "cable not modelled (cable assumed choked)."]
+    return board
+
+
+def board_generic(kind, eps_r=4.5, tan_d=0.02, h=1.6e-3, copper_t=35e-6, **geo):
+    g = GEOMETRIES[kind](**geo)
+    names = {"moxon": "Printed Moxon", "lpda": "Printed log-periodic (LPDA)", "meander": "Meander dipole",
+             "loaded": "Loaded dipole"}
+    return board_from_geometry(g, names[kind], eps_r, tan_d, h, copper_t)
