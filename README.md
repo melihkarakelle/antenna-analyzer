@@ -131,19 +131,15 @@ then checked with a full run (preset `fdtd_adsb_1090`).
 The top corners (bare FR4, far from the SMA) are rounded R 8 mm; the full run with them gives
 the same result.
 
-**Collinear ×3 version** (preset `fdtd_adsb_collinear3`, 24 × 407.5 mm): the same dipole plus
+**Collinear ×3 version** (preset `fdtd_adsb_collinear3`, 24 × 416 mm): the same dipole plus
 two 105 mm half-wave elements, each behind a 13-pass sideways meander that reverses the current
 phase. Two capacitive pads beside the feed line match it.
 
-**Under review:** on the newer copper-fitted mesh (case study 4) the pattern holds (5.05 dBi at the
-horizon), but SWR at 1090 MHz comes out at 2.4 (0.6 mm mesh), so the matching pads are being re-tuned.
-The table is from the older, unfitted mesh.
-
-| Full-wave result (mesh 0.4 mm, 9.5 M cells) | |
+| Full-wave result (copper-fitted mesh 0.4 mm, 11.2 M cells) | |
 |---|---|
-| At 1090 MHz | SWR 1.32 · 5.4 dBi peak, 5.15 dBi at the horizon · 88 % efficiency · vertical beam width 30° |
-| SWR < 2 | 923 – 1159 MHz |
-| FR4 εr 4.2 … 4.7 | SWR at 1090 MHz 1.64 … 1.29, horizon gain 5.1 … 5.2 dBi |
+| At 1090 MHz | SWR 1.14 · 5.4 dBi peak, 4.9 dBi at the horizon · 87 % efficiency · vertical beam width 29° |
+| SWR < 2 | 917 – 1156 MHz |
+| FR4 εr 4.2 … 4.7 | SWR at 1090 MHz 1.46 … 1.34 (0.6 mm mesh) |
 
 Lesson from tuning it: the meander phase depends on the mesh. On a 0.6 mm mesh 9 passes put
 the beam on the horizon; the 0.4 mm check showed the beam 22° down with that design. Tune

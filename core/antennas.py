@@ -453,10 +453,10 @@ def _presets():
          "group": "Your designs", "type": "fdtd_adsb_collinear",
          "description": "Printed Franklin collinear for ADS-B: the edge-SMA-fed printed dipole plus two "
                         "half-wave elements, each behind a sideways meander that reverses the current "
-                        "phase; matched with two capacitive pads beside the feed line. 24 × 371.5 mm FR4.",
+                        "phase; matched with two capacitive pads beside the feed line. 24 × 416 mm FR4.",
          "sweep": {"start_mhz": 900, "stop_mhz": 1300, "points": 161},
          "params": {"freq_mhz": 1090, "f0_mhz": 1090, "eps_r": 4.5, "h_mm": 1.6, "tan_d": 0.02, "copper_um": 35,
-                    "mesh": "normal", "band_lo_mhz": 850, "band_hi_mhz": 1350, "L_gnd": 54.5, "L_arm": 50.0,
+                    "mesh": "normal", "band_lo_mhz": 850, "band_hi_mhz": 1350, "L_gnd": 59.0, "L_arm": 54.0,
                     "W_gnd": 22.0, "W_arm": 10.0, "gap": 2.0, "w50": 3.0, "taper": 0.0,
                     "sec_w": 0.0, "sec_y": 9.0, "sec_l": 0.0, "corner_r": 8.0,
                     "pad_y": 16.0, "pad_w": 9.0, "pad_l": 8.5,
