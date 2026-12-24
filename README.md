@@ -137,7 +137,7 @@ phase. Two capacitive pads beside the feed line match it.
 
 | Full-wave result (copper-fitted mesh 0.4 mm, 11.2 M cells) | |
 |---|---|
-| At 1090 MHz | SWR 1.14 · 5.4 dBi peak, 4.9 dBi at the horizon · 87 % efficiency · vertical beam width 29° |
+| At 1090 MHz | SWR 1.17 · 5.4 dBi peak, 4.9 dBi at the horizon · 87 % efficiency · vertical beam width 29° |
 | SWR < 2 | 917 – 1156 MHz |
 | FR4 εr 4.2 … 4.7 | SWR at 1090 MHz 1.46 … 1.34 (0.6 mm mesh) |
 
