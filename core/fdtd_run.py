@@ -86,6 +86,8 @@ def job_spec(kind, params):
         spec["f0_mhz"] = float(p.get("f0_mhz", 1090))
         for k, v in {**ADSB_DEFAULTS, **COLLINEAR_DEFAULTS}.items():
             spec[k] = float(p.get(k, v))
+        if float(p.get("tip_r", 0)) > 0:      # only when used, so older cached results stay valid
+            spec["tip_r"] = float(p["tip_r"])
     elif kind in GENERIC:
         spec["f0_mhz"] = float(p.get("f0_mhz", 868))
         spec["band"] = [float(p.get("band_lo_mhz", 0.78 * spec["f0_mhz"])), float(p.get("band_hi_mhz", 1.24 * spec["f0_mhz"]))]
@@ -124,7 +126,8 @@ def make_board(spec):
         return FB.board_from_easyeda(text, eps, tan_d, h, t)
     if spec["kind"] == "fdtd_adsb_collinear":
         keys = {**ADSB_DEFAULTS, **COLLINEAR_DEFAULTS}
-        return FB.board_adsb_collinear(eps, tan_d, h, t, **{k: spec[k] for k in keys})
+        return FB.board_adsb_collinear(eps, tan_d, h, t, tip_r=spec.get("tip_r", 0.0),
+                                       **{k: spec[k] for k in keys})
     if spec["kind"] in GENERIC:
         return FB.board_generic(GENERIC[spec["kind"]], eps, tan_d, h, t,
                                 **{k: spec[k] for k in generic_defaults(spec["kind"])})

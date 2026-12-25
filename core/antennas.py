@@ -371,18 +371,19 @@ def _edge_sma_presets():
            "reflector side, beam away from the SMA. ")
     yag = ("Printed 3-element Yagi on 1.6 mm FR4 with two windows cut out of the board, J-shaped feed, edge SMA on "
            "the reflector side, beam away from the SMA. ")
-    m24 = dict(A=37.2, B=4.4, C=4.3, D=7.18, tw=1.0, compact=1, gw=9, feed_g=0.8, win_m=1.0, margin=1.5, window=1,
-               y_ref=9, w_ps=3.8, w_top=2.6)
+    m24 = dict(A=38.17, B=4.51, C=4.41, D=7.36, tw=1.0, compact=1, gw=9, feed_g=0.8, win_m=1.0, margin=1.5, window=1,
+               y_ref=9, w_ps=3.8, w50=1.7, w_top=1.4)
     return [
         make("fdtd_moxon_868", "868 MHz PCB Moxon, edge SMA · full-wave", "fdtd_moxon", mox + "115.5 × 61.5 mm.",
              868, (677.04, 1076.32), (720, 1030), moxon, A=111.5, B=13.8, C=11.75, D=20.95, y_ref=12, window=1),
-        make("fdtd_moxon_915", "915 MHz PCB Moxon, edge SMA · full-wave", "fdtd_moxon", mox + "109.9 × 59.1 mm.",
-             915, (713.7, 1134.6), (760, 1090), moxon, A=105.9, B=13.1, C=11.15, D=19.9, y_ref=12, window=1),
+        make("fdtd_moxon_915", "915 MHz PCB Moxon, edge SMA · full-wave", "fdtd_moxon", mox + "112.2 × 60.1 mm.",
+             915, (713.7, 1134.6), (760, 1090), moxon, A=108.2, B=13.39, C=11.4, D=20.34, y_ref=12, window=1,
+             w50=2.0, w_top=2.6),
         make("fdtd_yagi_868", "868 MHz PCB Yagi, 3 elements, edge SMA · full-wave", "fdtd_yagi", yag + "153 × 90 mm.",
              868, (677.04, 1076.32), (780, 960), yagi, L_ref=149.0, L_drv=132.0, L_dir=125.2, wf=1.2),
         make("fdtd_yagi_915", "915 MHz PCB Yagi, 3 elements, edge SMA · full-wave", "fdtd_yagi", yag + "144 × 87 mm.",
              915, (713.7, 1134.6), (820, 1010), yagi, L_ref=140.0, L_drv=123.5, L_dir=117.0, y_drv=30.0, y_dir=81.0, wf=1.1),
-        make("fdtd_moxon_2400", "2.4 GHz PCB Moxon, edge SMA · full-wave", "fdtd_moxon", mox + "40.2 × 26.9 mm.",
+        make("fdtd_moxon_2400", "2.4 GHz PCB Moxon, edge SMA · full-wave", "fdtd_moxon", mox + "41.2 × 27.3 mm.",
              2440, (1903.2, 3025.6), (2250, 2650), moxon, mesh="fine", **m24),
         make("fdtd_lpda_2400_6000", "2.4–6 GHz PCB log-periodic, edge SMA · full-wave", "fdtd_lpda",
              "Printed 15-element log-periodic dipole array on 1.6 mm FR4, edge SMA at the apex, beam towards the SMA. "
@@ -469,7 +470,7 @@ def _presets():
          "params": {"freq_mhz": 1090, "f0_mhz": 1090, "eps_r": 4.5, "h_mm": 1.6, "tan_d": 0.02, "copper_um": 35,
                     "mesh": "normal", "band_lo_mhz": 850, "band_hi_mhz": 1350, "L_gnd": 59.0, "L_arm": 54.0,
                     "W_gnd": 22.0, "W_arm": 10.0, "gap": 2.0, "w50": 3.0, "taper": 0.0,
-                    "sec_w": 0.0, "sec_y": 9.0, "sec_l": 0.0, "corner_r": 8.0,
+                    "sec_w": 0.0, "sec_y": 9.0, "sec_l": 0.0, "corner_r": 8.0, "tip_r": 8.0,
                     "pad_y": 16.0, "pad_w": 9.0, "pad_l": 8.5,
                     "n_up": 2, "L_e": 105.0, "W_e": 8.0, "m_w": 18.0, "m_n": 13, "m_pitch": 3.0,
                     "m_tw": 1.2, "m_lead": 1.5},
@@ -491,7 +492,7 @@ def _presets():
          "params": {"freq_mhz": 868, "f0_mhz": 868, "eps_r": 4.5, "h_mm": 1.6, "tan_d": 0.02, "copper_um": 35,
                     "mesh": "normal", "band_lo_mhz": 677, "band_hi_mhz": 1076, "L_gnd": 68.5, "L_arm": 64.5,
                     "W_gnd": 26.0, "W_arm": 12.0, "gap": 2.0, "w50": 3.0, "taper": 0.0,
-                    "sec_w": 15.0, "sec_y": 9.5, "sec_l": 13.0, "corner_r": 10.0,
+                    "sec_w": 15.0, "sec_y": 9.5, "sec_l": 13.0, "corner_r": 10.0, "tip_r": 10.0,
                     "pad_y": 16.0, "pad_w": 0.0, "pad_l": 0.0,
                     "n_up": 1, "L_e": 130.0, "W_e": 10.0, "m_w": 22.0, "m_n": 15, "m_pitch": 3.0,
                     "m_tw": 1.2, "m_lead": 1.5},

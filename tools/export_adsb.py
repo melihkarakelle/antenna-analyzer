@@ -24,10 +24,10 @@ def main(dst, params):
     out = {
         "params": p, "board_mm": [bw, bl],
         "outline": L(g["outline"]),
-        # rounded top corners (dipole only; the collinear outline is a plain rect)
-        "corners": [] if collinear else [{"c": [round(float(c["c"][0]), 4), round(float(c["c"][1]), 4)],
-                                          "r": round(float(c["r"]), 4), "a0": c["a0"], "a1": c["a1"]}
-                                         for c in g.get("corners", [])],
+        # rounded top corners
+        "corners": [{"c": [round(float(c["c"][0]), 4), round(float(c["c"][1]), 4)],
+                     "r": round(float(c["r"]), 4), "a0": c["a0"], "a1": c["a1"]}
+                    for c in g.get("corners", [])],
         "bottom": [L(b) for b in g["bottom"]], "arm": L(g["arm"]), "rf_polys": [L(r) for r in g["rf_polys"] + g.get("elements", [])],
         "top_gnd": [L(t) for t in g["top_gnd"]],
         "top_lines": [[L(pts), float(w)] for pts, w in g["top_lines"]],

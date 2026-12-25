@@ -302,13 +302,14 @@ def board_adsb_dipole(eps_r=4.5, tan_d=0.02, h=1.6e-3, copper_t=35e-6, **geo):
 
 # ----------------------------------------------------------------- printed Franklin collinear (edge SMA)
 def adsb_collinear_geometry(n_up=2, L_e=105.0, W_e=8.0, m_w=18.0, m_n=4, m_pitch=2.4, m_tw=0.8,
-                            m_lead=1.5, **dip):
+                            m_lead=1.5, tip_r=0.0, **dip):
     """The printed dipole of `adsb_dipole_geometry` with `n_up` half-wave elements
     stacked above it (Franklin collinear). Between the upper arm and each
     element sits a meander on the top layer: it starts and ends on the axis,
     runs `m_n` full passes of width `m_w` sideways (pitch `m_pitch`, track
     `m_tw`); its sideways currents cancel in pairs, so it acts as a phase
-    reversal at the current minimum between elements. Dimensions in mm."""
+    reversal at the current minimum between elements. The two board corners at the
+    tip are rounded with radius `tip_r`. Dimensions in mm."""
     g = adsb_dipole_geometry(**dip)
     p = dict(dip)
     y = float(np.max(g["arm"][:, 1]))                    # top of the dipole's upper arm
@@ -335,7 +336,8 @@ def adsb_collinear_geometry(n_up=2, L_e=105.0, W_e=8.0, m_w=18.0, m_n=4, m_pitch
         y = y0 + L_e
     margin = p.get("margin", 1.0)
     bw = max(g["board_mm"][0], m_w + m_tw + 2 * margin)
-    g["outline"] = rect(-bw / 2, 0.0, bw / 2, y + margin)
+    tip = _safe_corner_r(tip_r, bw, y + margin, [{"kind": "poly", "pts": elems[-1]}]) if elems else 0.0
+    g["outline"], g["corners"] = _outline_rounded_top(bw, y + margin, tip)
     g["board_mm"] = (bw, y + margin)
     g["elements"] = elems
     g["meanders"] = [(m, m_tw) for m in meanders]
