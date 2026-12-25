@@ -461,6 +461,20 @@ def _presets():
                     "sec_w": 6.5, "sec_y": 9.0, "sec_l": 16.0, "corner_r": 10.0},
          "schema": None},
         *_edge_sma_presets(),
+        {"id": "fdtd_adsb_collinear2", "name": "ADS-B 1090 MHz PCB collinear ×2, edge SMA · full-wave",
+         "group": "Your designs", "type": "fdtd_adsb_collinear",
+         "description": "Printed Franklin collinear for ADS-B: the edge-SMA-fed printed dipole plus one "
+                        "half-wave element behind a sideways meander that reverses the current "
+                        "phase; matched with two capacitive pads beside the feed line. 24 × 272 mm FR4.",
+         "sweep": {"start_mhz": 900, "stop_mhz": 1300, "points": 161},
+         "params": {"freq_mhz": 1090, "f0_mhz": 1090, "eps_r": 4.5, "h_mm": 1.6, "tan_d": 0.02, "copper_um": 35,
+                    "mesh": "normal", "band_lo_mhz": 850, "band_hi_mhz": 1350, "L_gnd": 59.0, "L_arm": 54.0,
+                    "W_gnd": 22.0, "W_arm": 10.0, "gap": 2.0, "w50": 3.0, "taper": 0.0,
+                    "sec_w": 0.0, "sec_y": 9.0, "sec_l": 0.0, "corner_r": 8.0, "tip_r": 8.0,
+                    "pad_y": 14.25, "pad_w": 5.5, "pad_l": 7.0,
+                    "n_up": 1, "L_e": 105.0, "W_e": 8.0, "m_w": 18.0, "m_n": 15, "m_pitch": 3.0,
+                    "m_tw": 1.2, "m_lead": 1.5},
+         "schema": None},
         {"id": "fdtd_adsb_collinear3", "name": "ADS-B 1090 MHz PCB collinear ×3, edge SMA · full-wave",
          "group": "Your designs", "type": "fdtd_adsb_collinear",
          "description": "Printed Franklin collinear for ADS-B: the edge-SMA-fed printed dipole plus two "
@@ -471,7 +485,7 @@ def _presets():
                     "mesh": "normal", "band_lo_mhz": 850, "band_hi_mhz": 1350, "L_gnd": 59.0, "L_arm": 54.0,
                     "W_gnd": 22.0, "W_arm": 10.0, "gap": 2.0, "w50": 3.0, "taper": 0.0,
                     "sec_w": 0.0, "sec_y": 9.0, "sec_l": 0.0, "corner_r": 8.0, "tip_r": 8.0,
-                    "pad_y": 16.0, "pad_w": 9.0, "pad_l": 8.5,
+                    "pad_y": 15.5, "pad_w": 9.0, "pad_l": 7.5,
                     "n_up": 2, "L_e": 105.0, "W_e": 8.0, "m_w": 18.0, "m_n": 13, "m_pitch": 3.0,
                     "m_tw": 1.2, "m_lead": 1.5},
          "schema": _FDTD_COMMON + [_f("n_up", "Half-wave elements above the dipole", "", 1, 4, 1),
@@ -483,7 +497,7 @@ def _presets():
                                    _f("L_arm", "Dipole upper arm length", "mm", 20, 120, 0.1),
                                    _f("pad_y", "Matching pads centre", "mm", 9, 50, 0.5),
                                    _f("pad_w", "Matching pad height", "mm", 0, 15, 0.5),
-                                   _f("pad_l", "Matching pad width (each side)", "mm", 0, 9.5, 0.5)]},
+                                   _f("pad_l", "Matching pad width (each side)", "mm", 0, 9.5, 0.25)]},
         {"id": "fdtd_collinear2_868", "name": "868/915 MHz PCB collinear ×2, edge SMA · full-wave",
          "group": "Your designs", "type": "fdtd_adsb_collinear",
          "description": "Printed Franklin collinear for 868 MHz LoRa / MeshCore: the edge-SMA-fed printed dipole "
@@ -566,6 +580,7 @@ def _share_schemas(presets):
     by_id = {p["id"]: p for p in presets}
     if "fdtd_dipole_868" in by_id:                    # same builder and fields as the ADS-B dipole
         by_id["fdtd_dipole_868"]["schema"] = by_id["fdtd_adsb_1090"]["schema"]
+        by_id["fdtd_adsb_collinear2"]["schema"] = by_id["fdtd_adsb_collinear3"]["schema"]
         by_id["fdtd_collinear2_868"]["schema"] = by_id["fdtd_adsb_collinear3"]["schema"]
     return presets
 
