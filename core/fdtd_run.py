@@ -31,7 +31,8 @@ VERSION = 3
 MESH = {"coarse": 1.5, "normal": 1.0, "fine": 0.75}
 ADSB_DEFAULTS = {"L_gnd": 52.0, "L_arm": 50.0, "W_gnd": 22.0, "W_arm": 10.0, "gap": 2.0, "w50": 3.0,
                  "taper": 0.0, "sec_w": 0.0, "sec_y": 9.0, "sec_l": 0.0, "corner_r": 8.0, "pad_y": 0.0, "pad_w": 0.0, "pad_l": 0.0}
-GENERIC = {"fdtd_moxon": "moxon", "fdtd_lpda": "lpda", "fdtd_meander": "meander", "fdtd_loaded": "loaded"}
+GENERIC = {"fdtd_moxon": "moxon", "fdtd_lpda": "lpda", "fdtd_meander": "meander", "fdtd_loaded": "loaded",
+           "fdtd_yagi": "yagi"}
 
 
 def generic_defaults(kind):

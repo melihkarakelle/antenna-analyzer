@@ -352,11 +352,11 @@ def board_adsb_collinear(eps_r=4.5, tan_d=0.02, h=1.6e-3, copper_t=35e-6, **geo)
     bottom = [Shape("poly", p * mm) for p in g["bottom"]]
     vias = [(x * mm, y * mm) for x, y in g["vias"]]
     port = {"kind": "vertical", "at": (0.0, 1.0 * mm), "r": 50.0, "pos": (0.0, 1.0 * mm)}
-    board = Board("ADS-B collinear", eps_r, tan_d, h, [g["outline"] * mm], {"top": top, "bottom": bottom},
+    board = Board("Printed collinear", eps_r, tan_d, h, [g["outline"] * mm], {"top": top, "bottom": bottom},
                   vias, port, copper_t, ground_facing={"top": 0.5, "bottom": 0.5})
     bw, bl = g["board_mm"]
     board.notes = [
-        f"Printed Franklin collinear for 1090 MHz, board {bw:.1f} × {bl:.1f} mm: the edge-SMA-fed "
+        f"Printed Franklin collinear, board {bw:.1f} × {bl:.1f} mm: the edge-SMA-fed "
         f"printed dipole plus {len(g['elements'])} half-wave element(s) above it, each behind a "
         "meander that reverses the current phase.",
         "Port: 50 Ω between the SMA centre pin and the ground at the board edge; connector body and "
@@ -455,7 +455,8 @@ def _path_len_cut(pts, s0, s1):
 
 
 def moxon_geometry(A=121.0, B=15.0, C=6.0, D=22.7, tw=2.0, y_ref=16.0, gw=14.0, w50=3.0, w_ps=3.8,
-                   w_top=3.8, t_frac=0.6, feed_g=1.2, margin=2.0, corner_r=5.0, window=0, win_m=1.5, compact=0):
+                   w_top=3.8, t_frac=0.6, feed_g=1.2, margin=2.0, corner_r=5.0, window=0, win_m=1.5, compact=0,
+                   win_sym=1):
     """Printed Moxon rectangle with an edge SMA on the reflector side (beam away from the SMA, +y).
 
     Bottom layer: ground strip from the SMA to the reflector (bonded at the reflector centre, a
@@ -500,7 +501,7 @@ def moxon_geometry(A=121.0, B=15.0, C=6.0, D=22.7, tw=2.0, y_ref=16.0, gw=14.0, 
         for sx in (-1, 1):
             x_lo_in = max(half(y_lo), w50 / 2) + win_m
             x_t_in = max(w_ps, w_top) / 2 + win_m
-            if sx > 0:
+            if sx > 0 and not win_sym:
                 x_t_in = max(x_t_in, x_v + 0.9 + 0.5 + win_m) if y_hi > y_drv - 3 else x_t_in
             pts = [[x_out, y_lo], [x_lo_in, y_lo], [x_t_in, y_t], [x_t_in, y_hi], [x_out, y_hi]]
             holes.append(np.array([[sx * x, y] for x, y in pts]))
@@ -640,8 +641,63 @@ def loaded_dipole_geometry(W=46.0, L_g=60.0, gap=2.0, tw_u=1.5, pu=8.0, n_u=6, u
     return {"items": items, "vias": vias, "outline": outline, "corners": corners, "board_mm": (bw, by1)}
 
 
+def _round_poly(pts, radii, n=8):
+    """Polygon (counter-clockwise, convex) with corner i rounded to radii[i], as points."""
+    pts, out, N = np.asarray(pts, float), [], len(pts)
+    for i in range(N):
+        p, a, b = pts[i], pts[i - 1] - pts[i], pts[(i + 1) % N] - pts[i]
+        a, b, r = a / np.hypot(*a), b / np.hypot(*b), radii[i]
+        half = 0.5 * np.arccos(np.clip(a @ b, -1, 1))
+        m = (a + b) / np.hypot(*(a + b))
+        c = p + m * r / np.sin(half)
+        t0, t1 = p + a * r / np.tan(half) - c, p + b * r / np.tan(half) - c
+        a0, a1 = np.arctan2(t0[1], t0[0]), np.arctan2(t1[1], t1[0])
+        for t in np.linspace(a0, a0 + (a1 - a0) % (2 * np.pi), n + 1):
+            out.append(c + r * np.array([np.cos(t), np.sin(t)]))
+    return np.array(out)
+
+
+def yagi_geometry(L_ref=145.7, L_drv=131.2, L_dir=124.0, y_ref=3.65, y_drv=30.95, y_dir=84.04, s_fold=3.68,
+                  tw=2.4, tw_ref=2.8, w_boom=4.0, wf=2.4, margin=2.0, corner_r=6.0, window=1):
+    """Printed 3-element Yagi with an edge SMA on the reflector side (beam away from the SMA, +y).
+
+    Bottom layer: reflector (at the board edge) and a ground strip ("boom") from the SMA to the centre
+    of the driven element. Top layer: director, driven element (its centre bonded to the boom by vias)
+    and the J-shaped feed: a microstrip up the boom that turns right, runs s_fold below the driven
+    element and folds into its right tip. The width wf of the line up the boom sets the match.
+    Dimensions in mm, L_* = tip-to-tip copper lengths."""
+    items, vias, y_w = _sma_parts(wf, compact=True)
+    items.append(_item("bottom", "GND", _rect(-4.5, 0.3, 4.5, 5.3)))
+    xr = (L_ref - tw_ref) / 2
+    items.append(_item("bottom", "GND", [[-xr, y_ref], [xr, y_ref]], tw_ref))
+    items.append(_item("bottom", "GND", [[0.0, y_ref], [0.0, y_drv]], w_boom))
+    xd, y_f = (L_drv - tw) / 2, y_drv - s_fold
+    c, q = 3.0, 0.3 * s_fold                                       # chamfers of the feed bend / the fold
+    items.append(_item("top", "RF", [[0.0, y_w], [0.0, y_f - c], [c, y_f]], wf))
+    items.append(_item("top", "RF", [[c, y_f], [xd - q, y_f], [xd, y_f + q], [xd, y_drv - q], [xd - q, y_drv],
+                                     [-xd, y_drv]], tw))
+    xi = (L_dir - tw) / 2
+    items.append(_item("top", "DIR", [[-xi, y_dir], [xi, y_dir]], tw))
+    vias += [(0.0, y_drv, "RF"), (-0.8, y_drv + 0.75, "RF"), (0.8, y_drv + 0.75, "RF"),
+             (-0.8, y_drv - 0.75, "RF"), (0.8, y_drv - 0.75, "RF")]
+    # outline narrows towards the director; rounded corners
+    bw, by1 = L_ref + 2 * margin, y_dir + 5.9
+    xb, xt, y_s = bw / 2, L_dir / 2 + margin + 0.6, 13.8
+    side = lambda y: xb + (xt - xb) * max(y - y_s, 0.0) / (by1 - y_s)
+    r = float(corner_r)
+    outline = _round_poly([[-xb, 0], [xb, 0], [xb, y_s], [xt, by1], [-xt, by1], [-xb, y_s]],
+                          [3.6, 3.6, 5.0, r, r, 5.0])
+    holes = []
+    if window:       # cut the FR4 out between driven element and director (less loading and loss)
+        ya, yb = y_drv + 2.9, y_dir - 5.2
+        half = _round_poly([[3.9, ya], [side(ya) - 9.0, ya], [side(yb) - 7.5, yb], [3.9, yb]], [2.8, 4.0, 7.0, 2.8])
+        holes = [half, half[::-1] * np.array([-1.0, 1.0])]
+    return {"items": items, "vias": vias, "outline": outline, "corners": [], "holes": holes,
+            "board_mm": (bw, by1), "dc_short": True}
+
+
 GEOMETRIES = {"moxon": moxon_geometry, "lpda": lpda_geometry, "meander": meander_dipole_geometry,
-              "loaded": loaded_dipole_geometry}
+              "loaded": loaded_dipole_geometry, "yagi": yagi_geometry}
 
 
 def board_from_geometry(g, name, eps_r=4.5, tan_d=0.02, h=1.6e-3, copper_t=35e-6, notes=()):
@@ -672,5 +728,5 @@ def board_from_geometry(g, name, eps_r=4.5, tan_d=0.02, h=1.6e-3, copper_t=35e-6
 def board_generic(kind, eps_r=4.5, tan_d=0.02, h=1.6e-3, copper_t=35e-6, **geo):
     g = GEOMETRIES[kind](**geo)
     names = {"moxon": "Printed Moxon", "lpda": "Printed log-periodic (LPDA)", "meander": "Meander dipole",
-             "loaded": "Loaded dipole"}
+             "loaded": "Loaded dipole", "yagi": "Printed 3-element Yagi"}
     return board_from_geometry(g, names[kind], eps_r, tan_d, h, copper_t)

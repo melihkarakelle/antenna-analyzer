@@ -372,12 +372,22 @@ class Solver:
                 sf_l.append(0.0)
             return lut[key]
 
+        # Curved outlines on a fitted (non-uniform) grid give a different air/substrate mix on almost
+        # every boundary edge; the material index is one byte, so round the mix to 1/64 in that case.
+        n_mix = len({k for ax_ in range(3) for k in np.unique(np.round(edge_avg(eps, ax_, 1.0), 4)).tolist()})
+        mix_steps = 64 if n_mix > 200 else 0
+
+        def quantise(v, base, top):
+            span = max(float(top) - base, 1e-30)
+            return base + np.round((v - base) / span * mix_steps) / mix_steps * span
+
         self.mat = []
         self.eps_edge = []
         for axis in range(3):
             e_e = edge_avg(eps, axis, 1.0)
             s_e = edge_avg(sig, axis, 0.0)
-            ids = np.zeros((NX, NY, NZ), dtype=np.uint8)
+            if mix_steps:
+                e_e, s_e = quantise(e_e, 1.0, eps.max()), quantise(s_e, 0.0, sig.max())
             keys = (np.round(e_e, 4) * 1e7 + np.round(s_e, 6)).ravel()
             uniq, first, inv = np.unique(keys, return_index=True, return_inverse=True)
             flat_e, flat_s = e_e.ravel(), s_e.ravel()

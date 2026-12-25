@@ -1,7 +1,7 @@
 """Write a generic edge-SMA antenna geometry (same shapes as the FDTD model) as JSON for
 tools/kicad_board.py.
 
-  .venv/bin/python tools/export_board.py out.json <moxon|lpda|meander|loaded> '{"A": 100, ..., "texts": [...]}'
+  .venv/bin/python tools/export_board.py out.json <moxon|lpda|meander|loaded|yagi> '{"A": 100, ..., "texts": [...]}'
 
 "texts": [[text, x, y, "F_SilkS"|"B_SilkS", size, angle(, stroke/size = 0.15)], ...]
 (mm, SMA edge at y = 0).
@@ -31,7 +31,7 @@ def main(dst, kind, params):
                    "w": round(it["w"], 4)} for it in g["items"]],
         "vias": [[round(float(x), 4), round(float(y), 4), n] for x, y, n in g["vias"]],
         "sig_pad_centre": [0.0, 2.1], "gnd_pad_centre_y": (s["pad_y0"] + s["gnd_y1"]) / 2,
-        "texts": texts,
+        "dc_short": bool(g.get("dc_short", False)), "texts": texts,
     }
     Path(dst).write_text(json.dumps(out, indent=1))
     print(dst, f"board {bw:.1f} x {bl:.1f} mm")

@@ -30,7 +30,10 @@ def main(src, dst):
     ds.m_MinClearance = pcbnew.FromMM(0.2)
     ds.SetBoardThickness(pcbnew.FromMM(1.6))
     nets = {}
-    for name in ("GND", "RF"):
+    for name in ["GND", "RF"] + sorted({it["net"] for it in g["items"]} - {"GND", "RF"}):
+        if name == "RF" and g.get("dc_short"):   # shunt-fed antenna: the feed ends on the ground, one net
+            nets[name] = nets["GND"]
+            continue
         n = pcbnew.NETINFO_ITEM(board, name)
         board.Add(n)
         nets[name] = n

@@ -356,6 +356,11 @@ def _edge_sma_presets():
                              _f("sec_w", "Matching pad width", "mm", 0, 45, 0.5), _f("sec_y", "Matching pad start", "mm", 8, 100, 0.5),
                              _f("sec_l", "Matching pad length", "mm", 0, 40, 0.5)]
 
+    yagi = _FDTD_COMMON + [_f("L_ref", "Reflector length", "mm", 20, 300, 0.1), _f("L_drv", "Driven element length", "mm", 20, 300, 0.1),
+                           _f("L_dir", "Director length", "mm", 20, 300, 0.1), _f("y_drv", "Driven element position", "mm", 15, 120, 0.05),
+                           _f("y_dir", "Director position", "mm", 25, 250, 0.05), _f("s_fold", "Feed fold spacing", "mm", 2.8, 10, 0.05),
+                           _f("wf", "Feed line width", "mm", 0.5, 4, 0.05), _f("tw", "Element track width", "mm", 1, 6, 0.1)]
+
     def make(pid, name, kind, desc, f0, band, sweep, schema, **geo):
         return {"id": pid, "name": name, "group": "Your designs", "type": kind, "description": desc,
                 "sweep": {"start_mhz": sweep[0], "stop_mhz": sweep[1], "points": 161},
@@ -364,6 +369,8 @@ def _edge_sma_presets():
 
     mox = ("Printed Moxon rectangle on 1.6 mm FR4 with windows cut out of the board (less loss), edge SMA on the "
            "reflector side, beam away from the SMA. ")
+    yag = ("Printed 3-element Yagi on 1.6 mm FR4 with two windows cut out of the board, J-shaped feed, edge SMA on "
+           "the reflector side, beam away from the SMA. ")
     m24 = dict(A=37.2, B=4.4, C=4.3, D=7.18, tw=1.0, compact=1, gw=9, feed_g=0.8, win_m=1.0, margin=1.5, window=1,
                y_ref=9, w_ps=3.8, w_top=2.6)
     return [
@@ -371,6 +378,10 @@ def _edge_sma_presets():
              868, (677.04, 1076.32), (720, 1030), moxon, A=111.5, B=13.8, C=11.75, D=20.95, y_ref=12, window=1),
         make("fdtd_moxon_915", "915 MHz PCB Moxon, edge SMA · full-wave", "fdtd_moxon", mox + "109.9 × 59.1 mm.",
              915, (713.7, 1134.6), (760, 1090), moxon, A=105.9, B=13.1, C=11.15, D=19.9, y_ref=12, window=1),
+        make("fdtd_yagi_868", "868 MHz PCB Yagi, 3 elements, edge SMA · full-wave", "fdtd_yagi", yag + "153 × 90 mm.",
+             868, (677.04, 1076.32), (780, 960), yagi, L_ref=149.0, L_drv=132.0, L_dir=125.2, wf=1.2),
+        make("fdtd_yagi_915", "915 MHz PCB Yagi, 3 elements, edge SMA · full-wave", "fdtd_yagi", yag + "144 × 87 mm.",
+             915, (713.7, 1134.6), (820, 1010), yagi, L_ref=140.0, L_drv=123.5, L_dir=117.0, y_drv=30.0, y_dir=81.0, wf=1.1),
         make("fdtd_moxon_2400", "2.4 GHz PCB Moxon, edge SMA · full-wave", "fdtd_moxon", mox + "40.2 × 26.9 mm.",
              2440, (1903.2, 3025.6), (2250, 2650), moxon, mesh="fine", **m24),
         make("fdtd_lpda_2400_6000", "2.4–6 GHz PCB log-periodic, edge SMA · full-wave", "fdtd_lpda",
@@ -472,6 +483,19 @@ def _presets():
                                    _f("pad_y", "Matching pads centre", "mm", 9, 50, 0.5),
                                    _f("pad_w", "Matching pad height", "mm", 0, 15, 0.5),
                                    _f("pad_l", "Matching pad width (each side)", "mm", 0, 9.5, 0.5)]},
+        {"id": "fdtd_collinear2_868", "name": "868/915 MHz PCB collinear ×2, edge SMA · full-wave",
+         "group": "Your designs", "type": "fdtd_adsb_collinear",
+         "description": "Printed Franklin collinear for 868 MHz LoRa / MeshCore: the edge-SMA-fed printed dipole "
+                        "plus one half-wave element behind a phase-reversing meander. 28 × 317 mm FR4.",
+         "sweep": {"start_mhz": 720, "stop_mhz": 1030, "points": 156},
+         "params": {"freq_mhz": 868, "f0_mhz": 868, "eps_r": 4.5, "h_mm": 1.6, "tan_d": 0.02, "copper_um": 35,
+                    "mesh": "normal", "band_lo_mhz": 677, "band_hi_mhz": 1076, "L_gnd": 68.5, "L_arm": 64.5,
+                    "W_gnd": 26.0, "W_arm": 12.0, "gap": 2.0, "w50": 3.0, "taper": 0.0,
+                    "sec_w": 15.0, "sec_y": 9.5, "sec_l": 13.0, "corner_r": 10.0,
+                    "pad_y": 16.0, "pad_w": 0.0, "pad_l": 0.0,
+                    "n_up": 1, "L_e": 130.0, "W_e": 10.0, "m_w": 22.0, "m_n": 15, "m_pitch": 3.0,
+                    "m_tw": 1.2, "m_lead": 1.5},
+         "schema": None},
         {"id": "yagi3_868", "name": "Yagi 3-element · 868 MHz", "group": "Yagi", "type": "yagi",
          "description": "Reflector + driven + 1 director. Compact directional antenna for LoRa / ISM 868.",
          "sweep": {"start_mhz": 800, "stop_mhz": 940, "points": 41},
@@ -541,6 +565,7 @@ def _share_schemas(presets):
     by_id = {p["id"]: p for p in presets}
     if "fdtd_dipole_868" in by_id:                    # same builder and fields as the ADS-B dipole
         by_id["fdtd_dipole_868"]["schema"] = by_id["fdtd_adsb_1090"]["schema"]
+        by_id["fdtd_collinear2_868"]["schema"] = by_id["fdtd_adsb_collinear3"]["schema"]
     return presets
 
 
