@@ -125,17 +125,17 @@ def main(src, dst):
         p.SetNet(nets["RF"] if p.GetNumber() == "1" else nets["GND"])
 
     # silkscreen
-    def text(s, x, y, layer, size=1.2, angle=0.0):
+    def text(s, x, y, layer, size=1.2, angle=0.0, bold=0.15):
         t = pcbnew.PCB_TEXT(board)
         t.SetText(s); t.SetPosition(P(x, y)); t.SetLayer(layer)
         t.SetTextSize(pcbnew.VECTOR2I(pcbnew.FromMM(size), pcbnew.FromMM(size)))
-        t.SetTextThickness(pcbnew.FromMM(size * 0.15))
+        t.SetTextThickness(pcbnew.FromMM(size * bold))
         t.SetTextAngleDegrees(angle)
         if layer == pcbnew.B_SilkS:
             t.SetMirrored(True)
         board.Add(t)
-    for s, x, y, layer, size, ang in g["texts"]:
-        text(s, x, y, getattr(pcbnew, layer), size, ang)
+    for s, x, y, layer, size, ang, *bold in g["texts"]:
+        text(s, x, y, getattr(pcbnew, layer), size, ang, *bold)
 
     filler = pcbnew.ZONE_FILLER(board)
     filler.Fill(board.Zones())

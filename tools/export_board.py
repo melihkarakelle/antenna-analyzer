@@ -3,7 +3,8 @@ tools/kicad_board.py.
 
   .venv/bin/python tools/export_board.py out.json <moxon|lpda|meander|loaded> '{"A": 100, ..., "texts": [...]}'
 
-"texts": [[text, x, y, "F_SilkS"|"B_SilkS", size, angle], ...] (mm, SMA edge at y = 0).
+"texts": [[text, x, y, "F_SilkS"|"B_SilkS", size, angle(, stroke/size = 0.15)], ...]
+(mm, SMA edge at y = 0).
 """
 import json
 import sys

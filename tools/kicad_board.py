@@ -146,11 +146,11 @@ def main(src, dst):
     for p in fp.Pads():
         p.SetNet(nets["RF"] if p.GetNumber() == "1" else nets["GND"])
 
-    for s, x, y, layer, size, ang in g["texts"]:
+    for s, x, y, layer, size, ang, *bold in g["texts"]:
         t = pcbnew.PCB_TEXT(board)
         t.SetText(s); t.SetPosition(P(x, y)); t.SetLayer(getattr(pcbnew, layer))
         t.SetTextSize(pcbnew.VECTOR2I(pcbnew.FromMM(size), pcbnew.FromMM(size)))
-        t.SetTextThickness(pcbnew.FromMM(size * 0.15))
+        t.SetTextThickness(pcbnew.FromMM(size * (bold[0] if bold else 0.15)))
         t.SetTextAngleDegrees(ang)
         if layer == "B_SilkS":
             t.SetMirrored(True)
